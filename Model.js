@@ -1,0 +1,158 @@
+.pragma library
+
+// Pure helpers for MiniSpace: snapshot parsing, percentage math, and the
+// formatting the bar label and popup share. Same shape as other Omarchy
+// system-monitor plugins' Model.js (tab-separated "key<TAB>value" lines),
+// so it loads the same way in Quickshell and in plain node for testing.
+
+var MODES = ["quiet", "balanced", "performance"]
+
+var MODE_ICONS = {
+  quiet: "󰾆",
+  balanced: "󰾅",
+  performance: "󰓅"
+}
+
+var MODE_LABELS = {
+  quiet: "Quiet",
+  balanced: "Balanced",
+  performance: "Performance"
+}
+
+function clamp(value, low, high) {
+  return Math.max(low, Math.min(high, value))
+}
+
+function num(value) {
+  // Number(null) is 0; a missing field must stay unknown rather than zero.
+  if (value === null || value === undefined || value === "") return NaN
+  var n = Number(value)
+  return isFinite(n) ? n : NaN
+}
+
+function parseSnapshot(raw) {
+  var out = {}
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (line === "") continue
+    var parts = line.split("\t")
+    if (parts.length >= 2) out[parts[0]] = parts.slice(1).join("\t")
+  }
+  return out
+}
+
+function normalizeMode(mode) {
+  var m = String(mode || "").toLowerCase()
+  return MODES.indexOf(m) >= 0 ? m : "balanced"
+}
+
+// Busy fraction between two /proc/stat samples; -1 until a delta exists.
+function cpuPercent(prev, next) {
+  if (!prev || !next) return -1
+  var dTotal = num(next.cpu_total) - num(prev.cpu_total)
+  var dIdle = num(next.cpu_idle) - num(prev.cpu_idle)
+  if (!(dTotal > 0) || !isFinite(dIdle)) return -1
+  return clamp(100 * (1 - dIdle / dTotal), 0, 100)
+}
+
+function ratioPercent(used, total) {
+  used = num(used)
+  total = num(total)
+  if (!(total > 0) || !isFinite(used)) return -1
+  return clamp(100 * used / total, 0, 100)
+}
+
+function memPercent(s) {
+  if (!s) return -1
+  return ratioPercent(num(s.mem_total_kb) - num(s.mem_avail_kb), s.mem_total_kb)
+}
+
+function diskPercent(s) {
+  if (!s) return -1
+  return ratioPercent(s.disk_used_kb, s.disk_total_kb)
+}
+
+function batteryPercent(s) {
+  if (!s || s.battery_percent === undefined) return -1
+  var n = num(s.battery_percent)
+  return isFinite(n) ? clamp(n, 0, 100) : -1
+}
+
+function hasBattery(s) {
+  return !!s && s.battery_percent !== undefined && s.battery_percent !== ""
+}
+
+function cpuTemp(s) {
+  if (!s || s.cpu_temp_c === undefined) return NaN
+  return num(s.cpu_temp_c)
+}
+
+function fanRpm(s) {
+  if (!s || s.fan_rpm === undefined) return NaN
+  return num(s.fan_rpm)
+}
+
+function hasFan(s) {
+  return !!s && isFinite(fanRpm(s))
+}
+
+function brightnessPercent(s) {
+  if (!s || s.brightness_percent === undefined) return NaN
+  return num(s.brightness_percent)
+}
+
+function formatKb(kb) {
+  var n = num(kb)
+  if (!isFinite(n)) return "—"
+  var gb = n / 1024 / 1024
+  if (gb >= 100) return Math.round(gb) + " GB"
+  if (gb >= 1) return gb.toFixed(1) + " GB"
+  return Math.round(n / 1024) + " MB"
+}
+
+function formatPercent(value) {
+  var n = num(value)
+  return isFinite(n) && n >= 0 ? Math.round(n) + "%" : "—"
+}
+
+function formatTemp(value) {
+  var n = num(value)
+  return isFinite(n) ? Math.round(n) + "°C" : "—"
+}
+
+function formatRpm(value) {
+  var n = num(value)
+  return isFinite(n) ? Math.round(n) + " rpm" : "—"
+}
+
+function formatMhz(value) {
+  var n = num(value)
+  if (!isFinite(n)) return "—"
+  return n >= 1000 ? (n / 1000).toFixed(2) + " GHz" : Math.round(n) + " MHz"
+}
+
+function formatUptime(seconds) {
+  var n = num(seconds)
+  if (!isFinite(n) || n < 0) return "—"
+  var days = Math.floor(n / 86400)
+  var hours = Math.floor((n % 86400) / 3600)
+  var minutes = Math.floor((n % 3600) / 60)
+  if (days > 0) return days + "d " + hours + "h"
+  if (hours > 0) return hours + "h " + minutes + "m"
+  return minutes + "m"
+}
+
+// Value the bar label shows: mode name, or temperature if no mode yet.
+function barValue(mode) {
+  return MODE_LABELS[normalizeMode(mode)]
+}
+
+function tooltip(snapshot) {
+  if (!snapshot) return "MiniSpace"
+  var parts = [MODE_LABELS[normalizeMode(snapshot.mode)]]
+  var t = cpuTemp(snapshot)
+  if (isFinite(t)) parts.push(formatTemp(t))
+  if (hasBattery(snapshot)) parts.push(formatPercent(batteryPercent(snapshot)) + " batt")
+  return parts.join(" · ")
+}

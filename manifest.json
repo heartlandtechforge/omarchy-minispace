@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "heartlandtechforge.minispace",
+  "name": "MiniSpace",
+  "version": "0.1.0",
+  "author": "heartlandtechforge",
+  "license": "MIT",
+  "description": "Power-mode switcher and hardware dashboard for Minisforum mini PCs - an Omarchy-native alternative to the Windows-only Minisforum Space app. Drives TDP presets via ryzenadj + amd-pstate EPP, and shows live CPU/memory/disk/battery stats, brightness, and a best-effort refresh-rate toggle.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "MiniSpace",
+    "description": "Minisforum power modes, sensors, brightness and refresh rate.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 3,
+      "showLabel": true,
+      "quietWatts": 15,
+      "balancedWatts": 28,
+      "performanceWatts": 45,
+      "tctlTemp": 95,
+      "refreshLow": 60,
+      "refreshHigh": 90
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 3
+      },
+      {
+        "key": "showLabel",
+        "type": "boolean",
+        "label": "Show mode label next to icon",
+        "defaultValue": true
+      },
+      {
+        "key": "quietWatts",
+        "type": "integer",
+        "label": "Quiet mode TDP (W)",
+        "min": 5,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 15
+      },
+      {
+        "key": "balancedWatts",
+        "type": "integer",
+        "label": "Balanced mode TDP (W)",
+        "min": 5,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 28
+      },
+      {
+        "key": "performanceWatts",
+        "type": "integer",
+        "label": "Performance mode TDP (W)",
+        "min": 5,
+        "max": 65,
+        "step": 1,
+        "defaultValue": 45
+      },
+      {
+        "key": "tctlTemp",
+        "type": "integer",
+        "label": "Thermal limit (C)",
+        "min": 70,
+        "max": 100,
+        "step": 1,
+        "defaultValue": 95
+      },
+      {
+        "key": "refreshLow",
+        "type": "integer",
+        "label": "Refresh-rate toggle: low (Hz)",
+        "min": 30,
+        "max": 240,
+        "step": 1,
+        "defaultValue": 60
+      },
+      {
+        "key": "refreshHigh",
+        "type": "integer",
+        "label": "Refresh-rate toggle: high (Hz)",
+        "min": 30,
+        "max": 240,
+        "step": 1,
+        "defaultValue": 90
+      }
+    ]
+  }
+}

@@ -1,0 +1,543 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Ui
+import "Model.js" as Model
+
+// Bar button showing the active power mode, with a popup for switching
+// Quiet/Balanced/Performance (ryzenadj + amd-pstate under the hood), plus
+// live CPU/memory/disk/battery meters, brightness, and a best-effort
+// refresh-rate toggle. This is the Omarchy-native stand-in for Minisforum
+// Space's thermal-mode switcher and device dashboard (see README.md for
+// exactly what is and isn't reproduced, and why).
+Panel {
+  id: root
+  moduleName: "heartlandtechforge.minispace"
+  ipcTarget: "heartlandtechforge.minispace"
+  manageIpc: false
+
+  property var snapshot: null
+  property var previous: null
+  property real cpu: -1
+  property bool busy: false
+  property string lastError: ""
+  property bool cursorActive: false
+  property int cursorIndex: 0
+
+  readonly property bool showLabel: setting("showLabel", true) === true
+  readonly property int refreshIntervalSec: Math.max(1, Math.round(Number(setting("refreshIntervalSec", 3)) || 3))
+  readonly property int quietWatts: Math.max(5, Math.round(Number(setting("quietWatts", 15)) || 15))
+  readonly property int balancedWatts: Math.max(5, Math.round(Number(setting("balancedWatts", 28)) || 28))
+  readonly property int performanceWatts: Math.max(5, Math.round(Number(setting("performanceWatts", 45)) || 45))
+  readonly property int tctlTemp: Math.max(70, Math.round(Number(setting("tctlTemp", 95)) || 95))
+  readonly property int refreshLow: Math.max(30, Math.round(Number(setting("refreshLow", 60)) || 60))
+  readonly property int refreshHigh: Math.max(30, Math.round(Number(setting("refreshHigh", 90)) || 90))
+
+  readonly property string statsScript: String(Qt.resolvedUrl("minispace-stats.sh")).replace(/^file:\/\//, "")
+  readonly property string modeScript: String(Qt.resolvedUrl("minispace-mode.sh")).replace(/^file:\/\//, "")
+  readonly property string brightnessScript: String(Qt.resolvedUrl("minispace-brightness.sh")).replace(/^file:\/\//, "")
+  readonly property string refreshScript: String(Qt.resolvedUrl("minispace-refresh.sh")).replace(/^file:\/\//, "")
+
+  readonly property bool loaded: snapshot !== null
+  readonly property string mode: Model.normalizeMode(loaded ? snapshot.mode : "balanced")
+  readonly property real memPercent: Model.memPercent(snapshot)
+  readonly property real diskPercent: Model.diskPercent(snapshot)
+  readonly property real batteryPercent: Model.batteryPercent(snapshot)
+  readonly property bool hasBattery: Model.hasBattery(snapshot)
+  readonly property real cpuTemp: Model.cpuTemp(snapshot)
+  readonly property bool hasFan: Model.hasFan(snapshot)
+  readonly property real fanRpm: Model.fanRpm(snapshot)
+  readonly property real brightness: Model.brightnessPercent(snapshot)
+
+  readonly property string barIcon: Model.MODE_ICONS[mode]
+  readonly property string barText: showLabel && !vertical ? barIcon + " " + Model.MODE_LABELS[mode] : barIcon
+  readonly property bool vertical: bar ? bar.vertical : false
+  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  readonly property var modeActions: [
+    { key: "quiet", label: "Quiet", icon: Model.MODE_ICONS.quiet },
+    { key: "balanced", label: "Balanced", icon: Model.MODE_ICONS.balanced },
+    { key: "performance", label: "Performance", icon: Model.MODE_ICONS.performance }
+  ]
+
+  readonly property var actions: [
+    { label: "Dimmer", icon: "󰛩", tooltip: "Brightness -10%", run: function() { root.nudgeBrightness(-10) } },
+    { label: "Brighter", icon: "󰛨", tooltip: "Brightness +10%", run: function() { root.nudgeBrightness(10) } },
+    { label: "Hz", icon: "󰾨", tooltip: "Toggle " + root.refreshLow + "/" + root.refreshHigh + " Hz", run: function() { root.toggleRefresh() } }
+  ]
+
+  function refresh() {
+    if (!statsProc.running) statsProc.running = true
+  }
+
+  function applySnapshot(raw) {
+    var next = Model.parseSnapshot(raw)
+    if (next.cpu_total === undefined) return
+    var pct = Model.cpuPercent(snapshot, next)
+    previous = snapshot
+    snapshot = next
+    if (pct >= 0) cpu = pct
+  }
+
+  function setMode(key) {
+    if (busy) return
+    busy = true
+    lastError = ""
+    modeProc.command = [root.modeScript, "set", key,
+      String(root.quietWatts), String(root.balancedWatts), String(root.performanceWatts), String(root.tctlTemp)]
+    modeProc.running = true
+  }
+
+  function nudgeBrightness(delta) {
+    var current = Model.brightnessPercent(root.snapshot)
+    if (!isFinite(current)) current = 50
+    var target = Math.max(1, Math.min(100, Math.round(current + delta)))
+    brightnessProc.command = [root.brightnessScript, "set", String(target)]
+    brightnessProc.running = true
+  }
+
+  function toggleRefresh() {
+    refreshProc.command = [root.refreshScript, String(root.refreshLow), String(root.refreshHigh)]
+    refreshProc.running = true
+  }
+
+  function moveCursor(delta) {
+    if (!cursorActive) { cursorActive = true; return }
+    var n = actions.length
+    cursorIndex = ((cursorIndex + delta) % n + n) % n
+  }
+
+  function activateCursor() {
+    if (!cursorActive) return
+    var action = actions[cursorIndex]
+    if (action) action.run()
+  }
+
+  IpcHandler {
+    target: "heartlandtechforge.minispace"
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function show(): void { root.open() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function refresh(): void { root.refresh() }
+    function setMode(key: string): void { root.setMode(key) }
+    function version(): string { return "0.1.0" }
+  }
+
+  onOpenedChanged: {
+    if (opened) {
+      refresh()
+      cursorActive = false
+      cursorIndex = 0
+    }
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  Process {
+    id: statsProc
+    command: [root.statsScript]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applySnapshot(text) }
+  }
+
+  Process {
+    id: modeProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.busy = false
+        root.refresh()
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { if (text && text.length > 0) root.lastError = text }
+    }
+  }
+
+  Process {
+    id: brightnessProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.refresh() }
+  }
+
+  Process {
+    id: refreshProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.refresh() }
+  }
+
+  Timer {
+    interval: (root.opened ? 1 : root.refreshIntervalSec) * 1000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: 600
+    running: root.loaded && root.cpu < 0
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.barText
+    active: isFinite(root.cpuTemp) && root.cpuTemp >= 90
+    fontSize: Style.font.body
+    horizontalMargin: root.showLabel && !root.vertical ? 8.75 : 6
+    fixedWidth: root.showLabel && !root.vertical ? -1 : Style.bar.iconSlot
+    tooltipText: root.opened ? "" : Model.tooltip(root.snapshot)
+
+    onPressed: function(b) {
+      if (b === Qt.MiddleButton) root.refresh()
+      else root.toggle()
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(360))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx !== 0 ? dx : dy) }
+      onActivateRequested: root.activateCursor()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+
+      Column {
+        id: column
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        spacing: Style.space(14)
+
+        // ---------- Hero: icon · title/status · headline temp ----------
+        Item {
+          width: parent.width
+          implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroValue.implicitHeight)
+
+          Text {
+            id: heroIcon
+            textFormat: Text.PlainText
+            text: root.barIcon
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.display
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Column {
+            id: heroLabels
+            anchors.left: heroIcon.right
+            anchors.leftMargin: Style.space(14)
+            anchors.right: heroValue.left
+            anchors.rightMargin: Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(2)
+
+            Text {
+              text: "MiniSpace"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: (root.loaded
+                ? Model.MODE_LABELS[root.mode] + (root.busy ? " · SWITCHING" : "")
+                : "COLLECTING").toUpperCase()
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+              elide: Text.ElideRight
+              width: parent.width
+            }
+          }
+
+          Text {
+            id: heroValue
+            textFormat: Text.PlainText
+            text: Model.formatTemp(root.cpuTemp)
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.displayLarge
+            font.bold: true
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
+
+        // ---------- Power mode switcher ----------
+        Row {
+          id: modeRow
+          width: parent.width
+          spacing: Style.space(6)
+
+          readonly property real cellWidth: (width - spacing * (root.modeActions.length - 1)) / root.modeActions.length
+          readonly property real cellHeight: Style.spacing.controlHeight + Style.space(6)
+
+          Repeater {
+            model: root.modeActions
+
+            Button {
+              required property var modelData
+              width: modeRow.cellWidth
+              height: modeRow.cellHeight
+              iconText: modelData.icon
+              iconSize: Style.font.title
+              text: modelData.label
+              tooltipText: "ryzenadj TDP preset: " + modelData.label
+              fontSize: Style.font.bodySmall
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              horizontalPadding: Style.spacing.controlPaddingX
+              verticalPadding: Style.spacing.controlPaddingY
+              bordered: true
+              active: root.mode === modelData.key
+              enabled: !root.busy
+              onClicked: root.setMode(modelData.key)
+            }
+          }
+        }
+
+        Text {
+          visible: root.lastError !== ""
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: root.lastError
+          color: Color.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        // ---------- Meters ----------
+        Column {
+          width: parent.width
+          spacing: Style.space(10)
+
+          Meter {
+            label: "CPU"
+            detail: root.loaded ? Model.formatMhz(root.snapshot.cpu_mhz) + " · " + (root.snapshot.cpu_count || "?") + " cores" : ""
+            level: root.cpu
+          }
+          Meter {
+            label: "Memory"
+            detail: root.loaded
+              ? Model.formatKb(Number(root.snapshot.mem_total_kb) - Number(root.snapshot.mem_avail_kb)) + " / " + Model.formatKb(root.snapshot.mem_total_kb)
+              : ""
+            level: root.memPercent
+          }
+          Meter {
+            label: "Disk /"
+            detail: root.loaded ? Model.formatKb(root.snapshot.disk_used_kb) + " / " + Model.formatKb(root.snapshot.disk_total_kb) : ""
+            level: root.diskPercent
+          }
+          Meter {
+            visible: root.hasBattery
+            label: "Battery"
+            detail: root.loaded ? String(root.snapshot.battery_status || "") : ""
+            level: root.batteryPercent
+          }
+        }
+
+        // ---------- Sensors ----------
+        PanelSeparator { foreground: root.foreground }
+
+        Row {
+          width: parent.width
+          spacing: Style.space(20)
+
+          Column {
+            width: (parent.width - parent.spacing) / 2
+            spacing: Style.spacing.labelGap
+            InfoPair { label: "CPU temp"; value: Model.formatTemp(root.cpuTemp) }
+            InfoPair { label: "Fan"; value: root.hasFan ? Model.formatRpm(root.fanRpm) : "n/a on this board" }
+          }
+
+          Column {
+            width: (parent.width - parent.spacing) / 2
+            spacing: Style.spacing.labelGap
+            InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
+            InfoPair { label: "Load 1m"; value: root.loaded ? (root.snapshot.load1 || "—") : "—" }
+          }
+        }
+
+        // ---------- Device ----------
+        PanelSeparator { foreground: root.foreground }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+
+          PanelSectionHeader {
+            text: "DEVICE"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          InfoPair { label: "Model"; value: root.loaded && root.snapshot.product_name ? String(root.snapshot.product_name) : "—" }
+          InfoPair { label: "BIOS"; value: root.loaded && root.snapshot.bios_version ? String(root.snapshot.bios_version) : "—" }
+          InfoPair { label: "Uptime"; value: root.loaded ? Model.formatUptime(root.snapshot.uptime_sec) : "—" }
+        }
+
+        // ---------- Actions ----------
+        PanelSeparator { foreground: root.foreground }
+
+        Row {
+          id: actionRow
+          width: parent.width
+          spacing: Style.space(6)
+
+          readonly property real cellWidth: (width - spacing * (root.actions.length - 1)) / root.actions.length
+          readonly property real cellHeight: Style.spacing.controlHeight + Style.space(6)
+
+          Repeater {
+            model: root.actions
+
+            Button {
+              required property var modelData
+              required property int index
+              width: actionRow.cellWidth
+              height: actionRow.cellHeight
+              iconText: modelData.icon
+              iconSize: Style.font.title
+              text: modelData.label
+              tooltipText: modelData.tooltip
+              fontSize: Style.font.bodySmall
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              horizontalPadding: Style.spacing.controlPaddingX
+              verticalPadding: Style.spacing.controlPaddingY
+              bordered: true
+              hasCursor: root.cursorActive && root.cursorIndex === index
+              onClicked: modelData.run()
+              onHovered: function(h) {
+                if (h) {
+                  root.cursorActive = true
+                  root.cursorIndex = index
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Label + detail on the left, percentage on the right, progress bar below.
+  component Meter: Column {
+    property string label: ""
+    property string detail: ""
+    property real level: -1
+
+    width: parent.width
+    spacing: Style.space(4)
+
+    Row {
+      width: parent.width
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        text: label
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        font.bold: true
+      }
+      Text {
+        textFormat: Text.PlainText
+        text: detail
+        color: root.foreground
+        opacity: 0.55
+        elide: Text.ElideRight
+        width: Math.max(0, parent.width - parent.children[0].implicitWidth - parent.children[2].implicitWidth - parent.spacing * 2)
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        anchors.baseline: parent.children[0].baseline
+      }
+      Text {
+        textFormat: Text.PlainText
+        text: Model.formatPercent(level)
+        color: level >= 90 ? Color.urgent : root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
+    }
+
+    Item {
+      width: parent.width
+      implicitHeight: Style.space(6)
+
+      Rectangle {
+        id: track
+        anchors.fill: parent
+        radius: height / 2
+        color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+      }
+
+      Rectangle {
+        anchors.left: track.left
+        anchors.verticalCenter: track.verticalCenter
+        height: track.height
+        radius: track.radius
+        color: level >= 90 ? Color.urgent : root.foreground
+        width: level >= 0 ? Math.max(track.height, track.width * Math.min(1, level / 100)) : 0
+
+        Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 220 } }
+      }
+    }
+  }
+
+  component InfoPair: Row {
+    property string label: ""
+    property string value: ""
+
+    width: parent.width
+    spacing: Style.space(8)
+
+    InfoLabel { text: label }
+    Item { width: Math.max(0, parent.width - parent.children[0].implicitWidth - parent.children[2].implicitWidth - parent.spacing * 2); height: 1 }
+    InfoValue { text: value }
+  }
+
+  component InfoLabel: Text {
+    textFormat: Text.PlainText
+    color: root.foreground
+    opacity: 0.6
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+  }
+
+  component InfoValue: Text {
+    textFormat: Text.PlainText
+    color: root.foreground
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+  }
+}
