@@ -189,7 +189,7 @@ Panel {
     function setMode(key: string): void { root.setMode(key) }
     function setFanMode(mode: int): void { root.setFanMode(mode) }
     function setRefresh(hz: int): void { root.setRefresh(hz) }
-    function version(): string { return "0.7.0" }
+    function version(): string { return "0.7.1" }
   }
 
   Component.onCompleted: loadProfiles()
@@ -297,7 +297,7 @@ Panel {
     fontSize: Style.font.body
     horizontalMargin: root.showLabel && !root.vertical ? 8.75 : 6
     fixedWidth: root.showLabel && !root.vertical ? -1 : Style.bar.iconSlot
-    tooltipText: root.opened ? "" : Model.tooltip(root.currentProfile, root.cpuTemp, root.hasBattery, root.batteryPercent)
+    tooltipText: root.opened ? "" : Model.tooltip(root.currentProfile, root.cpuTemp, root.hasBattery, root.batteryPercent, Model.batteryTemp(root.snapshot))
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()

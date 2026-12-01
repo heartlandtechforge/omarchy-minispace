@@ -184,9 +184,23 @@ function formatUptime(seconds) {
   return minutes + "m"
 }
 
-function tooltip(profile, cpuTempValue, hasBatteryValue, batteryPercentValue) {
+// Battery temperature (C) from the TEMPERATURES list, or NaN if the fan
+// service isn't publishing it.
+function batteryTemp(s) {
+  var temps = parseTemps(s)
+  for (var i = 0; i < temps.length; i++)
+    if (temps[i].label === "Battery") return temps[i].celsius
+  return NaN
+}
+
+// e.g. "Boost · CPU 42°C · Battery 99% 36°C"
+function tooltip(profile, cpuTempValue, hasBatteryValue, batteryPercentValue, batteryTempValue) {
   var parts = [profile ? profile.label : "MiniSpace"]
-  if (isFinite(cpuTempValue)) parts.push(formatTemp(cpuTempValue))
-  if (hasBatteryValue) parts.push(formatPercent(batteryPercentValue) + " batt")
+  if (isFinite(cpuTempValue)) parts.push("CPU " + formatTemp(cpuTempValue))
+  if (hasBatteryValue) {
+    var batt = "Battery " + formatPercent(batteryPercentValue)
+    if (isFinite(num(batteryTempValue))) batt += " " + formatTemp(batteryTempValue)
+    parts.push(batt)
+  }
   return parts.join(" · ")
 }
