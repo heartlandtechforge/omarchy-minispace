@@ -108,6 +108,14 @@ case "$cmd" in
       "$SCRIPT_DIR/minispace-refresh.sh" set "$maxHz" >/dev/null 2>&1 || true
     fi
 
+    # EC fan/thermal mode, the part of Minisforum Space's setThermalMode()
+    # that ryzenadj can't reach. Needs the optional minispace-fand service;
+    # skipped silently without it.
+    ecMode=$(echo "$profile" | jq -r '.ecMode // empty')
+    if [[ "$ecMode" =~ ^[123]$ ]] && [ -w /run/minispace/fan_request ]; then
+      "$SCRIPT_DIR/minispace-fan.sh" set "$ecMode" >/dev/null 2>&1 || true
+    fi
+
     echo "$key"
     ;;
 

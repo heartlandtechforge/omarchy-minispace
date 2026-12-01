@@ -44,15 +44,29 @@ if [ -z "$temp" ]; then
 fi
 emit cpu_temp_c "${temp:-}"
 
-# --- Fan RPM: most Minisforum boards don't expose this on Linux hwmon,
-# so this is commonly blank. Left in for boards that do. ---
+# --- Fan RPM ---
+# Minisforum boards don't expose the fan through hwmon. On the V3 the
+# optional minispace-fand service (fan/, needs a one-time sudo install)
+# reads it from the EC and publishes it here; ignore it if stale.
 fan=""
-for f in /sys/class/hwmon/hwmon*/fan1_input; do
-  [ -r "$f" ] || continue
-  v=$(cat "$f" 2>/dev/null || echo "")
-  if [ -n "$v" ] && [ "$v" != "0" ]; then fan="$v"; break; fi
-done
+fan_file=/run/minispace/fan_rpm
+if [ -r "$fan_file" ] && [ $(( $(date +%s) - $(stat -c %Y "$fan_file" 2>/dev/null || echo 0) )) -le 10 ]; then
+  v=$(head -c 16 "$fan_file" 2>/dev/null | tr -cd '0-9')
+  [ -n "$v" ] && fan="$v"
+fi
+# Fall back to hwmon for boards that do expose a fan channel.
+if [ -z "$fan" ]; then
+  for f in /sys/class/hwmon/hwmon*/fan1_input; do
+    [ -r "$f" ] || continue
+    v=$(cat "$f" 2>/dev/null || echo "")
+    if [ -n "$v" ] && [ "$v" != "0" ]; then fan="$v"; break; fi
+  done
+fi
 emit fan_rpm "$fan"
+# EC fan/thermal mode (1-3), published by the same service.
+ec_mode=""
+[ -r /run/minispace/ec_mode ] && ec_mode=$(head -c 4 /run/minispace/ec_mode 2>/dev/null | tr -cd '123')
+emit ec_mode "$ec_mode"
 
 # --- Battery (present on the V3 tablet; absent on desktop-form mini PCs) ---
 bat_dir=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1 || true)

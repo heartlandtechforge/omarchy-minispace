@@ -1,0 +1,30 @@
+[Unit]
+Description=MiniSpace fan RPM and fan mode (Minisforum V3 EC)
+ConditionPathExists=/dev/port
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/minispace/minispace-fand.py
+Restart=on-failure
+RestartSec=10
+
+# Needs raw port I/O on /dev/port, plus CAP_CHOWN to hand the request
+# file to the configured user, and nothing else.
+RuntimeDirectory=minispace
+RuntimeDirectoryMode=0755
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_CHOWN
+DevicePolicy=closed
+DeviceAllow=/dev/port rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

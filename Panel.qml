@@ -34,6 +34,18 @@ Panel {
   readonly property string statsScript: String(Qt.resolvedUrl("minispace-stats.sh")).replace(/^file:\/\//, "")
   readonly property string modeScript: String(Qt.resolvedUrl("minispace-mode.sh")).replace(/^file:\/\//, "")
   readonly property string brightnessScript: String(Qt.resolvedUrl("minispace-brightness.sh")).replace(/^file:\/\//, "")
+  readonly property string fanScript: String(Qt.resolvedUrl("minispace-fan.sh")).replace(/^file:\/\//, "")
+
+  // EC fan/thermal modes (Minisforum Space's setThermalMode values). The
+  // fan follows each mode's temperature curve up to the rated ceiling.
+  readonly property var fanModes: [
+    { mode: 1, label: "Quiet", icon: "󰈐", tooltip: "Power-saving fan curve · up to ~2800 rpm" },
+    { mode: 2, label: "Balanced", icon: "󰈐", tooltip: "Balanced fan curve · up to ~3800 rpm" },
+    { mode: 3, label: "Max", icon: "󰈐", tooltip: "Performance fan curve · up to ~4200 rpm (full speed)" }
+  ]
+  property bool fanBusy: false
+  readonly property int ecMode: loaded ? (Number(snapshot.ec_mode) || 0) : 0
+  readonly property bool hasFanControl: ecMode > 0
 
   readonly property bool loaded: snapshot !== null
   readonly property string mode: loaded ? String(snapshot.mode || "balanced") : "balanced"
@@ -86,6 +98,14 @@ Panel {
     modeProc.running = true
   }
 
+  function setFanMode(mode) {
+    if (fanBusy || [1, 2, 3].indexOf(mode) < 0) return
+    fanBusy = true
+    lastError = ""
+    fanProc.command = [root.fanScript, "set", String(mode)]
+    fanProc.running = true
+  }
+
   function nudgeBrightness(delta) {
     var current = Model.brightnessPercent(root.snapshot)
     if (!isFinite(current)) current = 50
@@ -116,7 +136,8 @@ Panel {
     function toggle(): void { root.toggle() }
     function refresh(): void { root.refresh() }
     function setMode(key: string): void { root.setMode(key) }
-    function version(): string { return "0.2.0" }
+    function setFanMode(mode: int): void { root.setFanMode(mode) }
+    function version(): string { return "0.3.0" }
   }
 
   Component.onCompleted: loadProfiles()
@@ -151,6 +172,21 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         root.busy = false
+        root.refresh()
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { if (text && text.length > 0) root.lastError = text }
+    }
+  }
+
+  Process {
+    id: fanProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.fanBusy = false
         root.refresh()
       }
     }
@@ -387,7 +423,7 @@ Panel {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
             InfoPair { label: "CPU temp"; value: Model.formatTemp(root.cpuTemp) }
-            InfoPair { label: "Fan"; value: root.hasFan ? Model.formatRpm(root.fanRpm) : "n/a on this board" }
+            InfoPair { label: "Fan"; value: root.hasFan ? Model.formatRpm(root.fanRpm) : "needs fan service" }
           }
 
           Column {
@@ -395,6 +431,64 @@ Panel {
             spacing: Style.spacing.labelGap
             InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
             InfoPair { label: "Target Hz"; value: root.currentProfile && root.currentProfile.maxHz > 0 ? root.currentProfile.maxHz + "Hz" : "—" }
+          }
+        }
+
+        // ---------- Fan mode (EC thermal mode) ----------
+        PanelSeparator { foreground: root.foreground }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+
+          PanelSectionHeader {
+            text: "FAN"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Row {
+            id: fanRow
+            width: parent.width
+            spacing: Style.space(6)
+
+            readonly property real cellWidth: (width - spacing * (root.fanModes.length - 1)) / root.fanModes.length
+            readonly property real cellHeight: Style.spacing.controlHeight + Style.space(6)
+
+            Repeater {
+              model: root.fanModes
+
+              Button {
+                required property var modelData
+                width: fanRow.cellWidth
+                height: fanRow.cellHeight
+                iconText: modelData.icon
+                iconSize: Style.font.title
+                text: modelData.label
+                tooltipText: modelData.tooltip
+                fontSize: Style.font.bodySmall
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                horizontalPadding: Style.spacing.controlPaddingX
+                verticalPadding: Style.spacing.controlPaddingY
+                bordered: true
+                active: root.ecMode === modelData.mode
+                enabled: root.hasFanControl && !root.fanBusy
+                onClicked: root.setFanMode(modelData.mode)
+              }
+            }
+          }
+
+          Text {
+            visible: root.loaded && !root.hasFanControl
+            width: parent.width
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: "Fan control needs the minispace-fand service: sudo fan/minispace-fan-setup.sh install"
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
           }
         }
 

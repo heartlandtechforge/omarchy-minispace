@@ -19,13 +19,13 @@ relevant hardware functions, and this plugin's Linux equivalent:
 
 | Minisforum Space (Windows, via minisforum.dll) | MiniSpace (Linux/Omarchy) |
 |---|---|
-| `getThermalMode()` / `setThermalMode()` - Quiet/Balance/Performance | `minispace-mode.sh` - any number of named profiles (see below), each driving `ryzenadj` (STAPM/fast/slow/Tctl) + amd-pstate EPP |
+| `getThermalMode()` / `setThermalMode()` - Quiet/Balance/Performance | `minispace-mode.sh` - any number of named profiles (see below), each driving `ryzenadj` (STAPM/fast/slow/Tctl) + amd-pstate EPP, plus the same EC fan/thermal mode via `minispace-fand` (see Fan) |
 | `changeDisplayFrequency()` | folded into the same switch: each profile also carries a target Hz, applied via `minispace-refresh.sh` + `hyprctl` |
 | `getCputemp()` | `minispace-stats.sh` reading `k10temp`/`zenpower` hwmon |
 | `getCpuUsage()` | derived from two `/proc/stat` samples |
 | `getMemoryUsage()` | `/proc/meminfo` |
 | `getSystemDiskFree/All()` | `df /` |
-| `getFanSpeed()` | hwmon `fan1_input` if the board exposes one (often doesn't - see Limitations) |
+| `getFanSpeed()` | V3: the same EC read, via the optional `minispace-fand` service (see Fan); other boards: hwmon `fan1_input` if exposed |
 | `getScreenBrightness()` / `setScreenBrightness()` | `minispace-brightness.sh` via `brightnessctl` |
 | `getComputerModel/Name/Serial()` | DMI (`/sys/class/dmi/id/*`) |
 
@@ -36,15 +36,20 @@ pairing a TDP target with a display refresh rate - mirroring what the stock firm
 itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop it to
 60Hz to save battery):
 
-| Profile | TDP | Target Hz |
-|---|---|---|
-| Silent | 12W | 60Hz |
-| Quiet | 15W | 60Hz |
-| Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz |
-| Performance | 28W | 165Hz |
-| Boost | 35W | 165Hz |
-| Turbo | 40W | 165Hz |
-| Max | 45W | 165Hz |
+| Profile | TDP | Target Hz | EC fan mode |
+|---|---|---|---|
+| Silent | 12W | 60Hz | 1 (Quiet) |
+| Quiet | 15W | 60Hz | 1 (Quiet) |
+| Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz | 2 (Balanced) |
+| Performance | 28W | 165Hz | 3 (Max) |
+| Boost | 35W | 165Hz | 3 (Max) |
+| Turbo | 40W | 165Hz | 3 (Max) |
+| Max | 45W | 165Hz | 3 (Max) |
+
+For reference, the stock app's own V3 table (`productConfigMap` for board `HPPAC`/`V3` in
+its renderer bundle) is: Power saving 15W / 60Hz / 2800 rpm, Balance 22W plugged in or
+18W on battery / 60Hz / 3800 or 3200 rpm, Performance 28W / 165Hz / 4200 rpm - and it
+refuses Performance unless the charger is connected and the battery is above 20%.
 
 28W is where stock Minisforum Space tops out (its "Power Premium" mode) - Boost/Turbo/Max
 go past that into community `ryzenadj` territory. For context: the GPD Win Max 2 (same
@@ -78,7 +83,8 @@ edits. Format:
 Balanced tier does, to actually span a range rather than hold one number). `maxHz: 0` or
 omitted skips the refresh-rate step for that profile. An optional `epp` field
 (`power` / `balance_power` / `balance_performance` / `performance`) overrides the
-automatic watts-based guess.
+automatic watts-based guess. An optional `ecMode` (`1` / `2` / `3`) also switches the EC
+fan/thermal mode when the profile is applied (needs `minispace-fand`; ignored without it).
 
 **Deliberately not reproduced:** the rest of `minisforum.h` is a Windows PC-manager
 grab-bag unrelated to Minisforum's own hardware - startup-app manager, installed-software
@@ -88,16 +94,44 @@ have their own tools for the equivalents (systemd user services, `pacman -Rns`, 
 etc.), so bolting them onto this plugin would just be duplicate, worse versions. Say if you
 want any of these added anyway.
 
-## Why ryzenadj instead of the same EC trick Minisforum uses
+## Fan (Minisforum V3)
 
-`setThermalMode()` writes a mode byte straight to the embedded controller through
-WinRing0 (raw I/O ports), which is how the fan curve and TDP shift together in lockstep
-on Windows. The exact port/value table is proprietary and wasn't traced here (would need
-an API-monitor/EC trace on the Windows side). `ryzenadj` reaches the same practical result
-on Linux - it's the standard tool Linux handheld/APU power tools (Bazzite, ChimeraOS, HHD)
-use for exactly this - but it only controls SMU power limits, not whatever separate fan
-curve the EC may apply per mode. Net effect: TDP behavior should track Minisforum Space
-closely; fan-noise behavior per mode may differ since that's firmware-side and untouched.
+The V3's fan isn't visible to Linux at all - no hwmon channel, and the ACPI tables only
+describe the battery registers of the EC. Minisforum Space reaches it through WinRing0
+using a vendor EC channel on I/O ports `0x6C` (command/status) and `0x68` (data), traced
+from `minisforum.dll`:
+
+| DLL function | EC command | Meaning |
+|---|---|---|
+| `getFanSpeed()` | `0xD5` with `0x18`, `0xD5` with `0x19` | RPM low byte, high byte |
+| `getThermalMode()` | `0xDE` with `0x04` | returns `0xB0` / `0xB1` / `0xB2` |
+| `setThermalMode(n)` | `0xDE` with `n` | 1 power saving, 2 balanced, 3 performance |
+
+Verified live on a V3 (BIOS 1.06): ~3170 rpm idle rising to ~3700 under a 16-thread load,
+and switching mode 3 -> 1 drops the idle fan from ~2920 to ~2800 rpm.
+
+**There is no fixed "100%" fan command.** Each EC mode is a temperature curve; Performance
+(mode 3, the **Max** button) is the most aggressive one the firmware has, topping out
+around 4200 rpm when the APU is hot. That's what "full speed" in the Windows app was:
+Performance mode plus its 28W power limit heating the chip up. Pair the Max fan mode with
+the Performance (or higher) profile to get the same result here.
+
+Port I/O needs root, so this is an optional system service:
+
+```
+sudo fan/minispace-fan-setup.sh install     # or: uninstall
+```
+
+- `minispace-fand` is copied to `/usr/local/lib/minispace/` (root-owned) - a root service
+  never runs a file from the user-writable plugin folder.
+- It is the only process that talks to the EC, once a second, and publishes
+  `/run/minispace/fan_rpm` and `/run/minispace/ec_mode` for the widget.
+- Mode changes go through `/run/minispace/fan_request`, owned by the installing user and
+  accepting only `1`, `2` or `3`, so the Fan buttons and profile switches need no password.
+- The unit is sandboxed to `/dev/port` (`CAP_SYS_RAWIO`, plus `CAP_CHOWN` for the request
+  file), with no network and no access to home directories.
+- It refuses to run on anything but a Minisforum V3 (DMI check): other models may use a
+  different EC command set, and guessing at EC commands is how you brick a fan controller.
 
 ## Install
 
@@ -113,16 +147,19 @@ closely; fan-noise behavior per mode may differ since that's firmware-side and u
    switches passwordless, either:
    - `sudo setcap cap_sys_rawio+ep "$(command -v ryzenadj)"` (simplest), or
    - add a scoped polkit rule for `pkexec` + the exact `ryzenadj` path.
+5. Optional, V3 only: `sudo fan/minispace-fan-setup.sh install` for fan RPM and the
+   Quiet / Balanced / Max fan buttons (see Fan).
 
 ## Known gaps / things to check on real hardware
 
-- **Fan RPM** will likely show "n/a on this board" - Minisforum doesn't expose it through
-  standard Linux hwmon as far as this draft could verify. If `sensors` on your box shows a
-  fan channel under a different hwmon name, add it to the sensor-detection loop in
-  `minispace-stats.sh`.
-- **TDP wattages** in the default `profiles.json` are reasonable guesses for an 8840U, not
-  Minisforum's actual firmware curve - tune them (or add/remove profiles) via
-  `~/.config/minispace/profiles.json`.
+- **Fan on other Minisforum models**: `minispace-fand` is V3-only. Other boards fall back
+  to hwmon `fan1_input`, which usually isn't there.
+- **TDP wattages**: Performance (28W) and Quiet (15W) match the stock V3 table; Balanced's
+  18-22W spread brackets stock's 18W (battery) / 22W (plugged in). Tune them (or
+  add/remove profiles) via `~/.config/minispace/profiles.json`.
+- **Passwordless profile switching**: `minispace-mode.sh` runs `pkexec bash -c ...` (one
+  prompt covers ryzenadj and the EPP write), so the `setcap`/polkit tips above don't
+  actually remove that prompt yet.
 - **Per-profile refresh rate** assumes a single/focused-monitor setup and picks it up via
   `hyprctl monitors -j`; verify the reported mode string matches what your panel supports.
 - QML here mirrors the real `qs.Commons`/`qs.Ui` component names seen in two shipped
