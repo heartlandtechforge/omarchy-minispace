@@ -89,6 +89,22 @@ emit bios_version "$(cat /sys/class/dmi/id/bios_version 2>/dev/null || echo "")"
 state_file="$HOME/.local/state/minispace/mode"
 emit mode "$( [ -f "$state_file" ] && cat "$state_file" 2>/dev/null || echo balanced )"
 
+# --- Display refresh rate (focused monitor) and the rates its current
+# resolution supports, e.g. "60,165" on the V3 panel ---
+if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  hypr_line=$(hyprctl monitors -j 2>/dev/null | jq -r '
+    (map(select(.focused == true)) + .)[0] // empty
+    | . as $m
+    | [ ($m.refreshRate | round | tostring),
+        ([ ($m.availableModes // [])[]
+           | capture("^(?<w>[0-9]+)x(?<h>[0-9]+)@(?<r>[0-9.]+)Hz$")
+           | select((.w | tonumber) == $m.width and (.h | tonumber) == $m.height)
+           | (.r | tonumber | round) ] | unique | map(tostring) | join(","))
+      ] | @tsv' 2>/dev/null)
+  emit refresh_hz "$(printf '%s' "$hypr_line" | cut -f1)"
+  emit refresh_modes "$(printf '%s' "$hypr_line" | cut -f2)"
+fi
+
 # --- Load / uptime ---
 read -r l1 l5 l15 _ < /proc/loadavg
 emit load1 "$l1"

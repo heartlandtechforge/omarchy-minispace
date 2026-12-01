@@ -40,7 +40,7 @@ case "$cmd" in
     if [ -f "$STATE_FILE" ]; then cat "$STATE_FILE"; else echo "balanced"; fi
     ;;
 
-  # Emits "key<TAB>label<TAB>wattsLabel<TAB>maxHz<TAB>wattsNum" per profile,
+  # Emits "key<TAB>label<TAB>wattsLabel<TAB>maxHz<TAB>wattsNum<TAB>ecMode" per profile,
   # in profiles.json order, for the panel to render as buttons.
   list)
     require_jq
@@ -53,7 +53,8 @@ case "$cmd" in
         else "\((.wattsStapm // .watts))W"
         end),
       (.maxHz // 0 | tostring),
-      ((.wattsStapm // .watts) | tostring)
+      ((.wattsStapm // .watts) | tostring),
+      (.ecMode // 0 | tostring)
     ] | @tsv' "$pf"
     ;;
 

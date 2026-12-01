@@ -47,6 +47,45 @@ Panel {
   readonly property int ecMode: loaded ? (Number(snapshot.ec_mode) || 0) : 0
   readonly property bool hasFanControl: ecMode > 0
 
+  readonly property string refreshScript: String(Qt.resolvedUrl("minispace-refresh.sh")).replace(/^file:\/\//, "")
+  property bool refreshBusy: false
+  // Actual current rate of the focused monitor, and the rates its current
+  // resolution supports (60 and 165 on the V3), as reported by Hyprland.
+  readonly property int refreshHz: loaded ? (Math.round(Number(snapshot.refresh_hz)) || 0) : 0
+  readonly property var refreshModes: {
+    var out = []
+    var raw = loaded ? String(snapshot.refresh_modes || "") : ""
+    var parts = raw.split(",")
+    for (var i = 0; i < parts.length; i++) {
+      var hz = Math.round(Number(parts[i]))
+      if (hz > 0 && out.indexOf(hz) < 0) out.push(hz)
+    }
+    return out
+  }
+
+  // One-line confirmation of what the last profile switch applied.
+  property string statusText: ""
+  property string pendingProfileKey: ""
+
+  function fanModeLabel(mode) {
+    for (var i = 0; i < fanModes.length; i++)
+      if (fanModes[i].mode === mode) return fanModes[i].label
+    return ""
+  }
+
+  function hzLabel(hz) {
+    return hz > 0 ? hz + "Hz" : ""
+  }
+
+  function profileSummary(p) {
+    if (!p) return ""
+    var bits = [p.label, p.wattsLabel]
+    if (p.maxHz > 0) bits.push(hzLabel(p.maxHz))
+    var fan = fanModeLabel(p.ecMode)
+    if (fan !== "" && hasFanControl) bits.push(fan + " fan")
+    return bits.join(" · ")
+  }
+
   readonly property bool loaded: snapshot !== null
   readonly property string mode: loaded ? String(snapshot.mode || "balanced") : "balanced"
   readonly property var currentProfile: Model.findProfile(root.profiles, root.mode)
@@ -94,8 +133,18 @@ Panel {
     if (busy) return
     busy = true
     lastError = ""
+    statusText = ""
+    pendingProfileKey = key
     modeProc.command = [root.modeScript, "set", key, String(root.tctlTemp)]
     modeProc.running = true
+  }
+
+  function setRefresh(hz) {
+    if (refreshBusy || root.refreshModes.indexOf(hz) < 0) return
+    refreshBusy = true
+    lastError = ""
+    refreshProc.command = [root.refreshScript, "set", String(hz)]
+    refreshProc.running = true
   }
 
   function setFanMode(mode) {
@@ -137,7 +186,8 @@ Panel {
     function refresh(): void { root.refresh() }
     function setMode(key: string): void { root.setMode(key) }
     function setFanMode(mode: int): void { root.setFanMode(mode) }
-    function version(): string { return "0.3.0" }
+    function setRefresh(hz: int): void { root.setRefresh(hz) }
+    function version(): string { return "0.4.0" }
   }
 
   Component.onCompleted: loadProfiles()
@@ -172,6 +222,26 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         root.busy = false
+        // The script echoes the profile key only when the switch succeeded.
+        if (String(text).trim() === root.pendingProfileKey) {
+          var p = Model.findProfile(root.profiles, root.pendingProfileKey)
+          root.statusText = p ? "Switched to " + root.profileSummary(p) : ""
+        }
+        root.refresh()
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { if (text && text.length > 0) root.lastError = text }
+    }
+  }
+
+  Process {
+    id: refreshProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.refreshBusy = false
         root.refresh()
       }
     }
@@ -296,7 +366,9 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: (root.currentProfile
-                ? root.currentProfile.label + " · " + root.currentProfile.wattsLabel + (root.busy ? " · SWITCHING" : "")
+                ? root.currentProfile.label + " · " + root.currentProfile.wattsLabel
+                  + (root.refreshHz > 0 ? " · " + root.hzLabel(root.refreshHz) : "")
+                  + (root.busy ? " · SWITCHING" : "")
                 : "COLLECTING").toUpperCase()
               color: Qt.darker(root.foreground, 1.4)
               font.family: root.fontFamily
@@ -344,9 +416,9 @@ Panel {
               height: profileGrid.cellHeight
               iconText: Model.profileIcon(modelData.watts)
               iconSize: Style.font.title
-              text: modelData.label
-              tooltipText: modelData.label + " · " + modelData.wattsLabel
-                + (modelData.maxHz > 0 ? " · " + modelData.maxHz + "Hz" : "")
+              // Show the refresh rate each profile switches the screen to.
+              text: modelData.label + (modelData.maxHz > 0 ? " · " + root.hzLabel(modelData.maxHz) : "")
+              tooltipText: "Switches to " + root.profileSummary(modelData)
               fontSize: Style.font.bodySmall
               foreground: root.foreground
               fontFamily: root.fontFamily
@@ -369,6 +441,18 @@ Panel {
           opacity: 0.6
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
+        }
+
+        Text {
+          visible: root.statusText !== "" && root.lastError === ""
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: root.statusText
+          color: root.foreground
+          opacity: 0.75
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
         }
 
         Text {
@@ -430,7 +514,57 @@ Panel {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
             InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
-            InfoPair { label: "Target Hz"; value: root.currentProfile && root.currentProfile.maxHz > 0 ? root.currentProfile.maxHz + "Hz" : "—" }
+            InfoPair { label: "Refresh"; value: root.refreshHz > 0 ? root.hzLabel(root.refreshHz) : "—" }
+          }
+        }
+
+        // ---------- Display refresh rate ----------
+        // Manual override; the next profile switch applies that profile's
+        // own rate again.
+        PanelSeparator { foreground: root.foreground }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+          visible: root.refreshModes.length > 0
+
+          PanelSectionHeader {
+            text: "DISPLAY"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Row {
+            id: refreshRow
+            width: parent.width
+            spacing: Style.space(6)
+
+            readonly property int count: Math.max(1, root.refreshModes.length)
+            readonly property real cellWidth: (width - spacing * (count - 1)) / count
+            readonly property real cellHeight: Style.spacing.controlHeight + Style.space(6)
+
+            Repeater {
+              model: root.refreshModes
+
+              Button {
+                required property var modelData
+                width: refreshRow.cellWidth
+                height: refreshRow.cellHeight
+                iconText: "󰍹"
+                iconSize: Style.font.title
+                text: root.hzLabel(modelData)
+                tooltipText: "Set the screen to " + root.hzLabel(modelData)
+                fontSize: Style.font.bodySmall
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                horizontalPadding: Style.spacing.controlPaddingX
+                verticalPadding: Style.spacing.controlPaddingY
+                bordered: true
+                active: root.refreshHz === modelData
+                enabled: !root.refreshBusy
+                onClicked: root.setRefresh(modelData)
+              }
+            }
           }
         }
 

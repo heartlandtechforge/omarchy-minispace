@@ -138,9 +138,13 @@ def prepare_request_file(uid):
             raise FileNotFoundError
     except FileNotFoundError:
         fd = os.open(REQUEST_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        os.fchown(fd, uid, -1)
-        os.fchmod(fd, 0o600)
-        os.close(fd)
+        try:
+            # chmod while root still owns it: after the chown, the sandboxed
+            # service (no CAP_FOWNER) can no longer change its mode.
+            os.fchmod(fd, 0o600)
+            os.fchown(fd, uid, -1)
+        finally:
+            os.close(fd)
 
 
 def take_request():
@@ -173,7 +177,12 @@ def main():
     if uid is None:
         log(f"no uid in {CONF_FILE}; fan mode requests disabled")
     else:
-        prepare_request_file(uid)
+        try:
+            prepare_request_file(uid)
+        except OSError as e:
+            # Keep publishing RPM even if mode requests can't be set up.
+            log(f"fan mode requests disabled: {e}")
+            uid = None
 
     ec = EC()
     failures = 0

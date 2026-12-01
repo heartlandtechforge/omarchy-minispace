@@ -94,6 +94,19 @@ have their own tools for the equivalents (systemd user services, `pacman -Rns`, 
 etc.), so bolting them onto this plugin would just be duplicate, worse versions. Say if you
 want any of these added anyway.
 
+## Display refresh rate
+
+Each profile button is labelled with the refresh rate it switches the screen to
+(e.g. "Performance · 165Hz"), its tooltip spells out the full result (TDP, Hz, fan mode),
+and after a switch the panel confirms what was applied. The header shows the screen's
+actual current rate.
+
+The **DISPLAY** row has one button per rate the panel supports at its current resolution,
+read live from `hyprctl` (60Hz and 165Hz on the V3), for a manual override - handy for
+165Hz on battery or 60Hz while plugged in. The next profile switch applies that
+profile's own rate again. Switching only changes the rate; resolution, position, scale
+and rotation are preserved.
+
 ## Fan (Minisforum V3)
 
 The V3's fan isn't visible to Linux at all - no hwmon channel, and the ACPI tables only

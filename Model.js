@@ -45,7 +45,9 @@ function parseProfiles(raw) {
       label: parts[1],
       wattsLabel: parts[2],
       maxHz: num(parts[3]),
-      watts: num(parts[4])
+      watts: num(parts[4]),
+      // 6th field (EC fan mode 1-3) is optional for older mode scripts.
+      ecMode: parts.length > 5 ? num(parts[5]) : NaN
     })
   }
   return out
