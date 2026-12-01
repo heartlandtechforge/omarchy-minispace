@@ -1,7 +1,7 @@
 [
   { "key": "silent", "label": "Silent", "watts": 12, "maxHz": 60 },
   { "key": "quiet", "label": "Quiet", "watts": 15, "maxHz": 60 },
-  { "key": "balanced", "label": "Balanced", "wattsSlow": 18, "wattsStapm": 20, "wattsFast": 22, "maxHz": 90 },
+  { "key": "balanced", "label": "Balanced", "wattsSlow": 18, "wattsStapm": 20, "wattsFast": 22, "maxHz": 60 },
   { "key": "performance", "label": "Performance", "watts": 28, "maxHz": 165 },
   { "key": "boost", "label": "Boost", "watts": 35, "maxHz": 165 },
   { "key": "turbo", "label": "Turbo", "watts": 40, "maxHz": 165 },

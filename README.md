@@ -40,7 +40,7 @@ itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop i
 |---|---|---|
 | Silent | 12W | 60Hz |
 | Quiet | 15W | 60Hz |
-| Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 90Hz |
+| Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz |
 | Performance | 28W | 165Hz |
 | Boost | 35W | 165Hz |
 | Turbo | 40W | 165Hz |
@@ -51,6 +51,13 @@ go past that into community `ryzenadj` territory. For context: the GPD Win Max 2
 8840U chip, bigger laptop-class cooler) ships factory presets up to 40W "Turbo" and calls
 54W (the hard SMU ceiling) "runs hot." Nothing here pushes past 45W by default, deliberately
 staying under that ceiling given the V3 tablet's smaller cooler.
+
+The Quiet/Balanced/Performance Hz values aren't a guess - they're read straight out of
+`%APPDATA%\minisforum_space\logs\main.log` on the real Windows install, which logs every
+`setThermalMode`/`changeDisplayFrequency` call the stock app ever made. Checked 8+ months
+of that history: Quiet and Balance both consistently drove the screen at 60Hz, and only
+Performance ever triggered 165Hz - never the other way around. Boost/Turbo/Max have no
+stock equivalent to check against, so 165Hz there is a judgment call, not a confirmed fact.
 
 **These live in `profiles.json`**, not the plugin settings panel (a list of multi-field
 records doesn't fit Omarchy's flat settings schema well). Edit wattages, labels, add/remove
