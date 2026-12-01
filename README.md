@@ -31,7 +31,7 @@ relevant hardware functions, and this plugin's Linux equivalent:
 
 ## Profiles
 
-Stock Minisforum Space only ever gives you 3 fixed presets. This plugin ships 7, each
+Stock Minisforum Space only ever gives you 3 fixed presets. This plugin ships 6, each
 pairing a TDP target with a display refresh rate - mirroring what the stock firmware
 itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop it to
 60Hz to save battery):
@@ -43,7 +43,6 @@ itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop i
 | Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz | 2 (Balanced) |
 | Performance | 28W | 165Hz | 3 (Max) |
 | Boost | 35W | 165Hz | 3 (Max) |
-| Turbo | 40W | 165Hz | 3 (Max) |
 | Max | 45W | 165Hz | 3 (Max) |
 
 For reference, the stock app's own V3 table (`productConfigMap` for board `HPPAC`/`V3` in
@@ -51,17 +50,38 @@ its renderer bundle) is: Power saving 15W / 60Hz / 2800 rpm, Balance 22W plugged
 18W on battery / 60Hz / 3800 or 3200 rpm, Performance 28W / 165Hz / 4200 rpm - and it
 refuses Performance unless the charger is connected and the battery is above 20%.
 
-28W is where stock Minisforum Space tops out (its "Power Premium" mode) - Boost/Turbo/Max
+28W is where stock Minisforum Space tops out (its "Power Premium" mode) - Boost and Max
 go past that into community `ryzenadj` territory. For context: the GPD Win Max 2 (same
 8840U chip, bigger laptop-class cooler) ships factory presets up to 40W "Turbo" and calls
-54W (the hard SMU ceiling) "runs hot." Nothing here pushes past 45W by default, deliberately
-staying under that ceiling given the V3 tablet's smaller cooler.
+54W (the hard SMU ceiling) "runs hot." Sustained limits stop at 45W; note that the
+`watts` shorthand sets fast = 1.2x, so Max's short-burst limit is 54W. Add
+`"wattsFast": 45` to Max if you want a hard 45W.
+
+### Benchmarks (Minisforum V3, plugged in)
+
+60s of all-core SHA-256 (`openssl speed -multi 16`) per profile, each started below 50C
+with the EC fan on Max:
+
+| Profile | vs Performance | Avg power | Max temp | Max fan |
+|---|---|---|---|---|
+| Silent 12W | -28% | 14W | 46C | 3800 rpm |
+| Quiet 15W | -23% | 16W | 51C | 4300 rpm |
+| Balanced 18-22W | -17% | 19W | 57C | 4700 rpm |
+| Performance 28W | - | 30W | 70C | 5900 rpm |
+| Boost 35W | +7 to +11% | 36-41W | 81C | 6200 rpm |
+| Max 45W | +9 to +12% | 47-48W | 90C | 6900-7200 rpm |
+
+Above ~35W the V3's cooler is the limit: everything from 45W up sits at 88-90C, and
+run-to-run variation (3-4%) is as large as the gap between 35W and 46W - in a second run
+Boost actually beat Max. A 40W "Turbo" profile was dropped for that reason (+0.5% over
+Boost, 8C hotter), and 37W / 46W tested no better. Boost is the practical fast profile;
+Max mostly buys heat and fan noise.
 
 The Quiet/Balanced/Performance Hz values aren't a guess - they're read straight out of
 `%APPDATA%\minisforum_space\logs\main.log` on the real Windows install, which logs every
 `setThermalMode`/`changeDisplayFrequency` call the stock app ever made. Checked 8+ months
 of that history: Quiet and Balance both consistently drove the screen at 60Hz, and only
-Performance ever triggered 165Hz - never the other way around. Boost/Turbo/Max have no
+Performance ever triggered 165Hz - never the other way around. Boost and Max have no
 stock equivalent to check against, so 165Hz there is a judgment call, not a confirmed fact.
 
 **These live in `profiles.json`**, not the plugin settings panel (a list of multi-field

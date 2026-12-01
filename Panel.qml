@@ -188,7 +188,7 @@ Panel {
     function setMode(key: string): void { root.setMode(key) }
     function setFanMode(mode: int): void { root.setFanMode(mode) }
     function setRefresh(hz: int): void { root.setRefresh(hz) }
-    function version(): string { return "0.5.0" }
+    function version(): string { return "0.5.1" }
   }
 
   Component.onCompleted: loadProfiles()
