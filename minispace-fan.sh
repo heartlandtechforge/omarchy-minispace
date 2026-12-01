@@ -4,9 +4,9 @@
 # service installed (fan/minispace-fan-setup.sh), which owns the EC and
 # applies requests written to /run/minispace/fan_request.
 #
-#   1 = power saving (Quiet)   ~2800 rpm max
-#   2 = balanced               ~3800 rpm max
-#   3 = performance (Max)      ~4200 rpm max
+#   1 = power saving (Quiet)   quietest curve
+#   2 = balanced
+#   3 = performance (Max)      most aggressive; ~6800 rpm measured at 90C
 #
 # The fan follows the selected mode's temperature curve; there is no
 # fixed 100% duty command on this EC.

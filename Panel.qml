@@ -37,11 +37,12 @@ Panel {
   readonly property string fanScript: String(Qt.resolvedUrl("minispace-fan.sh")).replace(/^file:\/\//, "")
 
   // EC fan/thermal modes (Minisforum Space's setThermalMode values). The
-  // fan follows each mode's temperature curve up to the rated ceiling.
+  // fan follows each mode's temperature curve. The stock app's rpm figures
+  // (2800/3800/4200) undersell it: Max measured ~6800 rpm at 90C on a V3.
   readonly property var fanModes: [
-    { mode: 1, label: "Quiet", icon: "󰈐", tooltip: "Power-saving fan curve · up to ~2800 rpm" },
-    { mode: 2, label: "Balanced", icon: "󰈐", tooltip: "Balanced fan curve · up to ~3800 rpm" },
-    { mode: 3, label: "Max", icon: "󰈐", tooltip: "Performance fan curve · up to ~4200 rpm (full speed)" }
+    { mode: 1, label: "Quiet", icon: "󰈐", tooltip: "Power-saving fan curve (quietest)" },
+    { mode: 2, label: "Balanced", icon: "󰈐", tooltip: "Balanced fan curve" },
+    { mode: 3, label: "Max", icon: "󰈐", tooltip: "Performance fan curve · full speed when hot (~6800 rpm measured)" }
   ]
   property bool fanBusy: false
   readonly property int ecMode: loaded ? (Number(snapshot.ec_mode) || 0) : 0
@@ -187,7 +188,7 @@ Panel {
     function setMode(key: string): void { root.setMode(key) }
     function setFanMode(mode: int): void { root.setFanMode(mode) }
     function setRefresh(hz: int): void { root.setRefresh(hz) }
-    function version(): string { return "0.4.0" }
+    function version(): string { return "0.5.0" }
   }
 
   Component.onCompleted: loadProfiles()

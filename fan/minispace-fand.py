@@ -12,7 +12,8 @@ for OBF and read the result from 0x68. Traced from minisforum.dll:
   setThermalMode(n) cmd 0xDE arg n           (1 power saving, 2 balanced,
                                               3 performance)
 
-The app's own V3 table rates the modes at 2800 / 3800 / 4200 RPM max fan.
+The app's own V3 table rates the modes at 2800 / 3800 / 4200 RPM max fan,
+but Performance measured ~6800 RPM at 90C under sustained load.
 There is no fixed-duty "100%" command; Performance is the most aggressive
 curve the firmware offers.
 

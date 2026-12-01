@@ -101,11 +101,31 @@ Each profile button is labelled with the refresh rate it switches the screen to
 and after a switch the panel confirms what was applied. The header shows the screen's
 actual current rate.
 
-The **DISPLAY** row has one button per rate the panel supports at its current resolution,
-read live from `hyprctl` (60Hz and 165Hz on the V3), for a manual override - handy for
-165Hz on battery or 60Hz while plugged in. The next profile switch applies that
-profile's own rate again. Switching only changes the rate; resolution, position, scale
-and rotation are preserved.
+The **DISPLAY** row has one button per rate `minispace-refresh.sh list` reports for the
+focused monitor - **60 / 90 / 120 / 165Hz** on the V3 - for a manual override. The next
+profile switch applies that profile's own rate again. Switching only changes the rate;
+resolution, position, scale and rotation are preserved.
+
+### Extra refresh rates (90Hz / 120Hz)
+
+The V3 panel (BOE `0x0AD6`) only advertises 60Hz and 165Hz presets, but its EDID declares
+a continuous **60-165Hz** range with a fixed **288.754kHz** line rate. So any rate in that
+range can be built from the 165Hz timing (785.41MHz pixel clock, 2720 total pixels per
+line) by stretching only the vertical front porch:
+
+```
+vtotal = 785410000 / 2720 / Hz      90Hz -> 3208 lines, 120Hz -> 2406, 60Hz -> 4813
+```
+
+Those timings live in `displays.json`, matched by the monitor description `hyprctl`
+reports, with the rates to offer. Add rates (anything 60-165) or another panel by
+dropping a copy at `~/.config/minispace/displays.json`. Monitors with no entry use
+Hyprland's preset modes. Every listed rate, the native ones included, is applied as a
+modeline: Hyprland switches between custom modes fine but won't leave one for a preset
+mode through `hl.monitor()` (a `hyprctl reload` restores the configured preset).
+
+Verified live on the V3: 60, 90, 120 and 165Hz all display correctly. Point `maxHz` in
+`profiles.json` at 90 or 120 to use them per profile.
 
 ## Fan (Minisforum V3)
 
@@ -120,12 +140,14 @@ from `minisforum.dll`:
 | `getThermalMode()` | `0xDE` with `0x04` | returns `0xB0` / `0xB1` / `0xB2` |
 | `setThermalMode(n)` | `0xDE` with `n` | 1 power saving, 2 balanced, 3 performance |
 
-Verified live on a V3 (BIOS 1.06): ~3170 rpm idle rising to ~3700 under a 16-thread load,
-and switching mode 3 -> 1 drops the idle fan from ~2920 to ~2800 rpm.
+Verified live on a V3 (BIOS 1.06): ~3000 rpm idle, and switching mode 3 -> 1 drops the
+idle fan from ~2920 to ~2800 rpm. Under a sustained all-core load at the Max profile the
+APU reaches 90C and the fan climbs to **~6800 rpm** - far past the 4200 rpm the stock app
+lists for Performance.
 
 **There is no fixed "100%" fan command.** Each EC mode is a temperature curve; Performance
-(mode 3, the **Max** button) is the most aggressive one the firmware has, topping out
-around 4200 rpm when the APU is hot. That's what "full speed" in the Windows app was:
+(mode 3, the **Max** button) is the most aggressive one the firmware has, reaching full
+speed (~6800 rpm) when the APU is hot. That's what "full speed" in the Windows app was:
 Performance mode plus its 28W power limit heating the chip up. Pair the Max fan mode with
 the Performance (or higher) profile to get the same result here.
 

@@ -89,20 +89,11 @@ emit bios_version "$(cat /sys/class/dmi/id/bios_version 2>/dev/null || echo "")"
 state_file="$HOME/.local/state/minispace/mode"
 emit mode "$( [ -f "$state_file" ] && cat "$state_file" 2>/dev/null || echo balanced )"
 
-# --- Display refresh rate (focused monitor) and the rates its current
-# resolution supports, e.g. "60,165" on the V3 panel ---
+# --- Display refresh rate (focused monitor) and the rates the switcher can
+# set on it, e.g. "60,90,120,165" on the V3 panel (see displays.json) ---
 if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-  hypr_line=$(hyprctl monitors -j 2>/dev/null | jq -r '
-    (map(select(.focused == true)) + .)[0] // empty
-    | . as $m
-    | [ ($m.refreshRate | round | tostring),
-        ([ ($m.availableModes // [])[]
-           | capture("^(?<w>[0-9]+)x(?<h>[0-9]+)@(?<r>[0-9.]+)Hz$")
-           | select((.w | tonumber) == $m.width and (.h | tonumber) == $m.height)
-           | (.r | tonumber | round) ] | unique | map(tostring) | join(","))
-      ] | @tsv' 2>/dev/null)
-  emit refresh_hz "$(printf '%s' "$hypr_line" | cut -f1)"
-  emit refresh_modes "$(printf '%s' "$hypr_line" | cut -f2)"
+  emit refresh_hz "$(hyprctl monitors -j 2>/dev/null | jq -r '((map(select(.focused == true)) + .)[0].refreshRate // empty) | round' 2>/dev/null)"
+  emit refresh_modes "$("$(dirname "${BASH_SOURCE[0]}")/minispace-refresh.sh" list 2>/dev/null)"
 fi
 
 # --- Load / uptime ---

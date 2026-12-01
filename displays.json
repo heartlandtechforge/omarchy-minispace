@@ -1,0 +1,13 @@
+[
+  {
+    "match": "BOE 0x0AD6",
+    "comment": "Minisforum V3 panel. EDID range 60-165Hz with a fixed 288.754kHz line rate, so every rate reuses the 165Hz timing and only stretches the vertical front porch. Verified live: 60, 90, 120, 165.",
+    "pixelClockMHz": 785.41,
+    "hTimings": [2560, 2608, 2640, 2720],
+    "vActive": 1600,
+    "vSync": 5,
+    "vBack": 142,
+    "syncFlags": "-hsync -vsync",
+    "rates": [60, 90, 120, 165]
+  }
+]
