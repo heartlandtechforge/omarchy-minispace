@@ -20,10 +20,18 @@ curve the firmware offers.
 Port I/O needs root, so this runs as a systemd service and is the only
 process that talks to the EC. It publishes, for the unprivileged widget:
 
-  /run/minispace/fan_rpm      current RPM
-  /run/minispace/ec_mode      current EC mode (1-3)
+  /run/minispace/fan_rpm        current RPM
+  /run/minispace/ec_mode        current EC mode (1-3)
+  /run/minispace/battery_temp   battery temperature, C
 
-and accepts mode changes through /run/minispace/fan_request, a file owned
+Battery temperature lives in the standard ACPI EC (ports 0x62/0x66, which
+the kernel's EC driver owns), at the DSDT's TMPL/TMPH battery field
+(offset 0x7A, little-endian, tenths of a kelvin). It is read through the
+ec_sys debugfs file, which goes through the kernel driver and its lock,
+so it never collides with the kernel's own EC traffic. ec_sys is loaded
+read-only (write_support=0) by the setup script.
+
+The daemon also accepts mode changes through /run/minispace/fan_request, a file owned
 by the one user named in /etc/minispace/fand.conf. Its content must be
 exactly "1", "2" or "3"; anything else is ignored. The daemon truncates it
 after acting on it.
@@ -43,7 +51,11 @@ RUN_DIR = "/run/minispace"
 RPM_FILE = os.path.join(RUN_DIR, "fan_rpm")
 MODE_FILE = os.path.join(RUN_DIR, "ec_mode")
 REQUEST_FILE = os.path.join(RUN_DIR, "fan_request")
+BATTERY_FILE = os.path.join(RUN_DIR, "battery_temp")
 CONF_FILE = "/etc/minispace/fand.conf"
+
+EC_SYS_IO = "/sys/kernel/debug/ec/ec0/io"
+BATTERY_TEMP_OFFSET = 0x7A  # DSDT ERAM field TMPL (TMPH at 0x7B)
 
 # Only the board this protocol was traced on. Other Minisforum models may
 # use a different EC layout, and sending unknown EC commands is not safe.
@@ -129,6 +141,24 @@ def publish(path, text):
     os.replace(tmp, path)
 
 
+def battery_temp_c():
+    """Battery temperature in C via ec_sys, or None if unavailable/implausible."""
+    try:
+        fd = os.open(EC_SYS_IO, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        raw = os.pread(fd, 2, BATTERY_TEMP_OFFSET)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(raw) != 2:
+        return None
+    celsius = (raw[0] | raw[1] << 8) / 10.0 - 273.15
+    return celsius if 0.0 <= celsius <= 80.0 else None
+
+
 def prepare_request_file(uid):
     """Create the request file owned by the configured user, never following
     a symlink someone may have planted."""
@@ -187,7 +217,19 @@ def main():
 
     ec = EC()
     failures = 0
+    battery_warned = False
     while True:
+        # Battery temperature is independent of the vendor EC channel, so a
+        # failure here never blanks the fan readings (and vice versa).
+        bt = battery_temp_c()
+        try:
+            publish(BATTERY_FILE, f"{bt:.1f}" if bt is not None else "")
+        except OSError:
+            pass
+        if bt is None and not battery_warned:
+            log(f"battery temperature unavailable (is ec_sys loaded? {EC_SYS_IO})")
+            battery_warned = True
+
         try:
             if uid is not None:
                 want = take_request()

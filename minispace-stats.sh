@@ -72,6 +72,15 @@ for hw in /sys/class/hwmon/hwmon*; do
     esac
   done
 done
+# Battery temperature isn't in hwmon on the V3; minispace-fand reads it from
+# the EC and publishes it. Ignored if missing or stale.
+bt_file=/run/minispace/battery_temp
+if [ -r "$bt_file" ] && [ $(( $(date +%s) - $(stat -c %Y "$bt_file" 2>/dev/null || echo 0) )) -le 10 ]; then
+  bt=$(head -c 16 "$bt_file" 2>/dev/null | tr -cd '0-9.')
+  if [[ "$bt" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    add_temp 6 "Battery" "$(awk -v c="$bt" 'BEGIN { printf "%d", c * 1000 }')"
+  fi
+fi
 emit temps "$(printf '%s' "$temps" | sort -s -t$'\t' -k1,1n | cut -f2 | paste -sd, -)"
 
 # --- Fan RPM ---

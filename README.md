@@ -179,8 +179,15 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
 
 - `minispace-fand` is copied to `/usr/local/lib/minispace/` (root-owned) - a root service
   never runs a file from the user-writable plugin folder.
-- It is the only process that talks to the EC, once a second, and publishes
-  `/run/minispace/fan_rpm` and `/run/minispace/ec_mode` for the widget.
+- It is the only process that talks to the vendor EC channel, once a second, and
+  publishes `/run/minispace/fan_rpm`, `/run/minispace/ec_mode` and
+  `/run/minispace/battery_temp` for the widget.
+- **Battery temperature** comes from the standard ACPI EC: the DSDT's `TMPL`/`TMPH`
+  battery field at offset `0x7A` (little-endian, tenths of a kelvin; verified rising
+  from 32.9C to 36.4C after sustained load). It's read through the kernel's `ec_sys`
+  debugfs file, which goes through the kernel EC driver and its lock, so it never races
+  the kernel's own EC traffic. Setup loads `ec_sys` read-only (`write_support=0`) now and
+  at boot (`/etc/modules-load.d/minispace-ec_sys.conf`); uninstall removes that.
 - Mode changes go through `/run/minispace/fan_request`, owned by the installing user and
   accepting only `1`, `2` or `3`, so the Fan buttons and profile switches need no password.
 - The unit is sandboxed to `/dev/port` (`CAP_SYS_RAWIO`, plus `CAP_CHOWN` for the request

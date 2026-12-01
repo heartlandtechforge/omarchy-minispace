@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "heartlandtechforge.minispace",
   "name": "MiniSpace",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "author": "heartlandtechforge",
   "license": "MIT",
   "description": "Power-mode switcher and hardware dashboard for Minisforum mini PCs - an Omarchy-native alternative to the Windows-only Minisforum Space app. Drives any number of user-defined TDP/refresh-rate profiles via ryzenadj + amd-pstate EPP (see profiles.json), and shows live CPU/memory/disk/battery stats and brightness.",

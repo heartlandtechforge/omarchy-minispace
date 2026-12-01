@@ -1,6 +1,8 @@
 [Unit]
 Description=MiniSpace fan RPM and fan mode (Minisforum V3 EC)
 ConditionPathExists=/dev/port
+# ec_sys (battery temperature) is loaded by systemd-modules-load at boot.
+After=systemd-modules-load.service
 
 [Service]
 Type=simple
