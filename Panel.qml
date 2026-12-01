@@ -96,6 +96,7 @@ Panel {
   readonly property real batteryPercent: Model.batteryPercent(snapshot)
   readonly property bool hasBattery: Model.hasBattery(snapshot)
   readonly property real cpuTemp: Model.cpuTemp(snapshot)
+  readonly property var temperatures: Model.parseTemps(snapshot)
   readonly property bool hasFan: Model.hasFan(snapshot)
   readonly property real fanRpm: Model.fanRpm(snapshot)
   readonly property real brightness: Model.brightnessPercent(snapshot)
@@ -188,7 +189,7 @@ Panel {
     function setMode(key: string): void { root.setMode(key) }
     function setFanMode(mode: int): void { root.setFanMode(mode) }
     function setRefresh(hz: int): void { root.setRefresh(hz) }
-    function version(): string { return "0.5.1" }
+    function version(): string { return "0.6.0" }
   }
 
   Component.onCompleted: loadProfiles()
@@ -516,6 +517,40 @@ Panel {
             spacing: Style.spacing.labelGap
             InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
             InfoPair { label: "Refresh"; value: root.refreshHz > 0 ? root.hzLabel(root.refreshHz) : "—" }
+          }
+        }
+
+        // ---------- All temperature sensors ----------
+        // Whatever hwmon reports (CPU, GPU, SSD, Wi-Fi, System on the V3),
+        // two per row, in the order minispace-stats.sh emits them.
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+          visible: root.temperatures.length > 0
+
+          PanelSectionHeader {
+            text: "TEMPERATURES"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Grid {
+            id: tempGrid
+            width: parent.width
+            columns: 2
+            columnSpacing: Style.space(20)
+            rowSpacing: Style.spacing.labelGap
+
+            Repeater {
+              model: root.temperatures
+
+              InfoPair {
+                required property var modelData
+                width: (tempGrid.width - tempGrid.columnSpacing) / 2
+                label: modelData.label
+                value: Model.formatTemp(modelData.celsius)
+              }
+            }
           }
         }
 

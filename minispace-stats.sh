@@ -44,6 +44,36 @@ if [ -z "$temp" ]; then
 fi
 emit cpu_temp_c "${temp:-}"
 
+# --- Every hwmon temperature, as "Label:celsius" pairs joined by commas,
+# in a stable order (CPU, GPU, SSD, Wi-Fi, System, then anything else).
+# Known chips get friendly names; others show their hwmon name/label, so
+# other machines list whatever sensors they have. ---
+temps=""
+add_temp() {  # add_temp <order> <label> <millidegrees>
+  local label="${2//[,:]/ }"
+  temps+="$1"$'\t'"${label}:$(awk -v m="$3" 'BEGIN { printf "%.1f", m / 1000 }')"$'\n'
+}
+for hw in /sys/class/hwmon/hwmon*; do
+  [ -r "$hw/name" ] || continue
+  chip=$(cat "$hw/name" 2>/dev/null)
+  for input in "$hw"/temp*_input; do
+    [ -r "$input" ] || continue
+    milli=$(cat "$input" 2>/dev/null) || continue
+    [[ "$milli" =~ ^-?[0-9]+$ ]] || continue
+    sensor=$(cat "${input%_input}_label" 2>/dev/null || echo "")
+    case "$chip" in
+      k10temp|zenpower) add_temp 1 "CPU${sensor:+ $sensor}" "$milli" ;;
+      amdgpu)           add_temp 2 "GPU${sensor:+ $sensor}" "$milli" ;;
+      nvme)             [ "$sensor" = "Composite" ] && sensor=""
+                        add_temp 3 "SSD${sensor:+ $sensor}" "$milli" ;;
+      iwlwifi*)         add_temp 4 "Wi-Fi" "$milli" ;;
+      acpitz)           add_temp 5 "System" "$milli" ;;
+      *)                add_temp 9 "${chip}${sensor:+ $sensor}" "$milli" ;;
+    esac
+  done
+done
+emit temps "$(printf '%s' "$temps" | sort -s -t$'\t' -k1,1n | cut -f2 | paste -sd, -)"
+
 # --- Fan RPM ---
 # Minisforum boards don't expose the fan through hwmon. On the V3 the
 # optional minispace-fand service (fan/, needs a one-time sudo install)

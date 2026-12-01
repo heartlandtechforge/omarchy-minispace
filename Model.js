@@ -144,6 +144,24 @@ function formatTemp(value) {
   return isFinite(n) ? Math.round(n) + "°C" : "—"
 }
 
+// "CPU Tctl:43.1,GPU edge:41.0,SSD:33.9" -> [{ label, celsius }], in the
+// order the stats script emitted. Bad or empty entries are skipped and the
+// list is capped, so odd sensor output can't flood the panel.
+function parseTemps(s) {
+  var out = []
+  if (!s || !s.temps) return out
+  var items = String(s.temps).split(",")
+  for (var i = 0; i < items.length && out.length < 12; i++) {
+    var idx = items[i].lastIndexOf(":")
+    if (idx <= 0) continue
+    var label = items[i].slice(0, idx).trim().slice(0, 24)
+    var c = num(items[i].slice(idx + 1))
+    if (label === "" || !isFinite(c)) continue
+    out.push({ label: label, celsius: c })
+  }
+  return out
+}
+
 function formatRpm(value) {
   var n = num(value)
   return isFinite(n) ? Math.round(n) + " rpm" : "—"

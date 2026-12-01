@@ -21,7 +21,7 @@ relevant hardware functions, and this plugin's Linux equivalent:
 |---|---|
 | `getThermalMode()` / `setThermalMode()` - Quiet/Balance/Performance | `minispace-mode.sh` - any number of named profiles (see below), each driving `ryzenadj` (STAPM/fast/slow/Tctl) + amd-pstate EPP, plus the same EC fan/thermal mode via `minispace-fand` (see Fan) |
 | `changeDisplayFrequency()` | folded into the same switch: each profile also carries a target Hz, applied via `minispace-refresh.sh` + `hyprctl` |
-| `getCputemp()` | `minispace-stats.sh` reading `k10temp`/`zenpower` hwmon |
+| `getCputemp()` | `minispace-stats.sh` reading `k10temp`/`zenpower` hwmon, plus a TEMPERATURES section listing every hwmon sensor (V3: CPU, GPU, SSD, Wi-Fi, System) |
 | `getCpuUsage()` | derived from two `/proc/stat` samples |
 | `getMemoryUsage()` | `/proc/meminfo` |
 | `getSystemDiskFree/All()` | `df /` |
