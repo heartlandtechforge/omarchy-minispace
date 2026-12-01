@@ -5,12 +5,13 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Bar button showing the active power mode, with a popup for switching
-// Quiet/Balanced/Performance (ryzenadj + amd-pstate under the hood), plus
-// live CPU/memory/disk/battery meters, brightness, and a best-effort
-// refresh-rate toggle. This is the Omarchy-native stand-in for Minisforum
-// Space's thermal-mode switcher and device dashboard (see README.md for
-// exactly what is and isn't reproduced, and why).
+// Bar button showing the active power/refresh profile, with a popup for
+// switching between any number of user-defined profiles (ryzenadj +
+// amd-pstate TDP, paired with a target display refresh rate per profile -
+// see profiles.json), plus live CPU/memory/disk/battery meters and
+// brightness. This is the Omarchy-native stand-in for Minisforum Space's
+// thermal-mode switcher and device dashboard (see README.md for exactly
+// what is and isn't reproduced, and why).
 Panel {
   id: root
   moduleName: "heartlandtechforge.minispace"
@@ -24,23 +25,20 @@ Panel {
   property string lastError: ""
   property bool cursorActive: false
   property int cursorIndex: 0
+  property var profiles: []
 
   readonly property bool showLabel: setting("showLabel", true) === true
   readonly property int refreshIntervalSec: Math.max(1, Math.round(Number(setting("refreshIntervalSec", 3)) || 3))
-  readonly property int quietWatts: Math.max(5, Math.round(Number(setting("quietWatts", 15)) || 15))
-  readonly property int balancedWatts: Math.max(5, Math.round(Number(setting("balancedWatts", 28)) || 28))
-  readonly property int performanceWatts: Math.max(5, Math.round(Number(setting("performanceWatts", 45)) || 45))
   readonly property int tctlTemp: Math.max(70, Math.round(Number(setting("tctlTemp", 95)) || 95))
-  readonly property int refreshLow: Math.max(30, Math.round(Number(setting("refreshLow", 60)) || 60))
-  readonly property int refreshHigh: Math.max(30, Math.round(Number(setting("refreshHigh", 90)) || 90))
 
   readonly property string statsScript: String(Qt.resolvedUrl("minispace-stats.sh")).replace(/^file:\/\//, "")
   readonly property string modeScript: String(Qt.resolvedUrl("minispace-mode.sh")).replace(/^file:\/\//, "")
   readonly property string brightnessScript: String(Qt.resolvedUrl("minispace-brightness.sh")).replace(/^file:\/\//, "")
-  readonly property string refreshScript: String(Qt.resolvedUrl("minispace-refresh.sh")).replace(/^file:\/\//, "")
 
   readonly property bool loaded: snapshot !== null
-  readonly property string mode: Model.normalizeMode(loaded ? snapshot.mode : "balanced")
+  readonly property string mode: loaded ? String(snapshot.mode || "balanced") : "balanced"
+  readonly property var currentProfile: Model.findProfile(root.profiles, root.mode)
+    || (root.profiles.length > 0 ? root.profiles[0] : null)
   readonly property real memPercent: Model.memPercent(snapshot)
   readonly property real diskPercent: Model.diskPercent(snapshot)
   readonly property real batteryPercent: Model.batteryPercent(snapshot)
@@ -50,26 +48,25 @@ Panel {
   readonly property real fanRpm: Model.fanRpm(snapshot)
   readonly property real brightness: Model.brightnessPercent(snapshot)
 
-  readonly property string barIcon: Model.MODE_ICONS[mode]
-  readonly property string barText: showLabel && !vertical ? barIcon + " " + Model.MODE_LABELS[mode] : barIcon
+  readonly property string barIcon: Model.profileIcon(currentProfile ? currentProfile.watts : NaN)
+  readonly property string barText: showLabel && !vertical
+    ? barIcon + " " + (currentProfile ? currentProfile.label : "—")
+    : barIcon
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  readonly property var modeActions: [
-    { key: "quiet", label: "Quiet", icon: Model.MODE_ICONS.quiet },
-    { key: "balanced", label: "Balanced", icon: Model.MODE_ICONS.balanced },
-    { key: "performance", label: "Performance", icon: Model.MODE_ICONS.performance }
-  ]
-
   readonly property var actions: [
     { label: "Dimmer", icon: "󰛩", tooltip: "Brightness -10%", run: function() { root.nudgeBrightness(-10) } },
-    { label: "Brighter", icon: "󰛨", tooltip: "Brightness +10%", run: function() { root.nudgeBrightness(10) } },
-    { label: "Hz", icon: "󰾨", tooltip: "Toggle " + root.refreshLow + "/" + root.refreshHigh + " Hz", run: function() { root.toggleRefresh() } }
+    { label: "Brighter", icon: "󰛨", tooltip: "Brightness +10%", run: function() { root.nudgeBrightness(10) } }
   ]
 
   function refresh() {
     if (!statsProc.running) statsProc.running = true
+  }
+
+  function loadProfiles() {
+    if (!profilesProc.running) profilesProc.running = true
   }
 
   function applySnapshot(raw) {
@@ -85,8 +82,7 @@ Panel {
     if (busy) return
     busy = true
     lastError = ""
-    modeProc.command = [root.modeScript, "set", key,
-      String(root.quietWatts), String(root.balancedWatts), String(root.performanceWatts), String(root.tctlTemp)]
+    modeProc.command = [root.modeScript, "set", key, String(root.tctlTemp)]
     modeProc.running = true
   }
 
@@ -96,11 +92,6 @@ Panel {
     var target = Math.max(1, Math.min(100, Math.round(current + delta)))
     brightnessProc.command = [root.brightnessScript, "set", String(target)]
     brightnessProc.running = true
-  }
-
-  function toggleRefresh() {
-    refreshProc.command = [root.refreshScript, String(root.refreshLow), String(root.refreshHigh)]
-    refreshProc.running = true
   }
 
   function moveCursor(delta) {
@@ -125,12 +116,15 @@ Panel {
     function toggle(): void { root.toggle() }
     function refresh(): void { root.refresh() }
     function setMode(key: string): void { root.setMode(key) }
-    function version(): string { return "0.1.0" }
+    function version(): string { return "0.2.0" }
   }
+
+  Component.onCompleted: loadProfiles()
 
   onOpenedChanged: {
     if (opened) {
       refresh()
+      loadProfiles()
       cursorActive = false
       cursorIndex = 0
     }
@@ -143,6 +137,12 @@ Panel {
     id: statsProc
     command: [root.statsScript]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applySnapshot(text) }
+  }
+
+  Process {
+    id: profilesProc
+    command: [root.modeScript, "list"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.profiles = Model.parseProfiles(text) }
   }
 
   Process {
@@ -162,11 +162,6 @@ Panel {
 
   Process {
     id: brightnessProc
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.refresh() }
-  }
-
-  Process {
-    id: refreshProc
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.refresh() }
   }
 
@@ -194,7 +189,7 @@ Panel {
     fontSize: Style.font.body
     horizontalMargin: root.showLabel && !root.vertical ? 8.75 : 6
     fixedWidth: root.showLabel && !root.vertical ? -1 : Style.bar.iconSlot
-    tooltipText: root.opened ? "" : Model.tooltip(root.snapshot)
+    tooltipText: root.opened ? "" : Model.tooltip(root.currentProfile, root.cpuTemp, root.hasBattery, root.batteryPercent)
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()
@@ -264,8 +259,8 @@ Panel {
 
             Text {
               textFormat: Text.PlainText
-              text: (root.loaded
-                ? Model.MODE_LABELS[root.mode] + (root.busy ? " · SWITCHING" : "")
+              text: (root.currentProfile
+                ? root.currentProfile.label + " · " + root.currentProfile.wattsLabel + (root.busy ? " · SWITCHING" : "")
                 : "COLLECTING").toUpperCase()
               color: Qt.darker(root.foreground, 1.4)
               font.family: root.fontFamily
@@ -290,26 +285,32 @@ Panel {
           }
         }
 
-        // ---------- Power mode switcher ----------
-        Row {
-          id: modeRow
+        // ---------- Power/refresh-rate profile switcher ----------
+        // Profiles come from profiles.json (or ~/.config/minispace/profiles.json
+        // if present) via `minispace-mode.sh list`, so this grid has whatever
+        // profiles are actually defined - not a fixed count.
+        Grid {
+          id: profileGrid
           width: parent.width
-          spacing: Style.space(6)
+          columns: 2
+          columnSpacing: Style.space(6)
+          rowSpacing: Style.space(6)
 
-          readonly property real cellWidth: (width - spacing * (root.modeActions.length - 1)) / root.modeActions.length
-          readonly property real cellHeight: Style.spacing.controlHeight + Style.space(6)
+          readonly property real cellWidth: (width - columnSpacing) / 2
+          readonly property real cellHeight: Style.spacing.controlHeight + Style.space(10)
 
           Repeater {
-            model: root.modeActions
+            model: root.profiles
 
             Button {
               required property var modelData
-              width: modeRow.cellWidth
-              height: modeRow.cellHeight
-              iconText: modelData.icon
+              width: profileGrid.cellWidth
+              height: profileGrid.cellHeight
+              iconText: Model.profileIcon(modelData.watts)
               iconSize: Style.font.title
               text: modelData.label
-              tooltipText: "ryzenadj TDP preset: " + modelData.label
+              tooltipText: modelData.label + " · " + modelData.wattsLabel
+                + (modelData.maxHz > 0 ? " · " + modelData.maxHz + "Hz" : "")
               fontSize: Style.font.bodySmall
               foreground: root.foreground
               fontFamily: root.fontFamily
@@ -321,6 +322,17 @@ Panel {
               onClicked: root.setMode(modelData.key)
             }
           }
+        }
+
+        Text {
+          visible: root.profiles.length === 0
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "Loading profiles…"
+          color: root.foreground
+          opacity: 0.6
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
         }
 
         Text {
@@ -382,7 +394,7 @@ Panel {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
             InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
-            InfoPair { label: "Load 1m"; value: root.loaded ? (root.snapshot.load1 || "—") : "—" }
+            InfoPair { label: "Target Hz"; value: root.currentProfile && root.currentProfile.maxHz > 0 ? root.currentProfile.maxHz + "Hz" : "—" }
           }
         }
 

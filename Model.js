@@ -5,20 +5,6 @@
 // system-monitor plugins' Model.js (tab-separated "key<TAB>value" lines),
 // so it loads the same way in Quickshell and in plain node for testing.
 
-var MODES = ["quiet", "balanced", "performance"]
-
-var MODE_ICONS = {
-  quiet: "󰾆",
-  balanced: "󰾅",
-  performance: "󰓅"
-}
-
-var MODE_LABELS = {
-  quiet: "Quiet",
-  balanced: "Balanced",
-  performance: "Performance"
-}
-
 function clamp(value, low, high) {
   return Math.max(low, Math.min(high, value))
 }
@@ -42,9 +28,44 @@ function parseSnapshot(raw) {
   return out
 }
 
-function normalizeMode(mode) {
-  var m = String(mode || "").toLowerCase()
-  return MODES.indexOf(m) >= 0 ? m : "balanced"
+// Parses "key<TAB>label<TAB>wattsLabel<TAB>maxHz<TAB>wattsNum" rows emitted
+// by `minispace-mode.sh list`. Profiles are user-defined (profiles.json),
+// so there's no fixed set of keys to normalize against - whatever the
+// state file says is just looked up against whatever the list returns.
+function parseProfiles(raw) {
+  var out = []
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (line === "") continue
+    var parts = line.split("\t")
+    if (parts.length < 5) continue
+    out.push({
+      key: parts[0],
+      label: parts[1],
+      wattsLabel: parts[2],
+      maxHz: num(parts[3]),
+      watts: num(parts[4])
+    })
+  }
+  return out
+}
+
+function findProfile(profiles, key) {
+  if (!profiles) return null
+  for (var i = 0; i < profiles.length; i++) {
+    if (profiles[i].key === key) return profiles[i]
+  }
+  return null
+}
+
+// One icon per rough power tier so a custom profile added to profiles.json
+// still gets a sensible glyph without needing a lookup table keyed by name.
+function profileIcon(watts) {
+  if (!isFinite(watts)) return "󰾅"
+  if (watts <= 15) return "󰾆"
+  if (watts <= 28) return "󰾅"
+  return "󰓅"
 }
 
 // Busy fraction between two /proc/stat samples; -1 until a delta exists.
@@ -143,16 +164,9 @@ function formatUptime(seconds) {
   return minutes + "m"
 }
 
-// Value the bar label shows: mode name, or temperature if no mode yet.
-function barValue(mode) {
-  return MODE_LABELS[normalizeMode(mode)]
-}
-
-function tooltip(snapshot) {
-  if (!snapshot) return "MiniSpace"
-  var parts = [MODE_LABELS[normalizeMode(snapshot.mode)]]
-  var t = cpuTemp(snapshot)
-  if (isFinite(t)) parts.push(formatTemp(t))
-  if (hasBattery(snapshot)) parts.push(formatPercent(batteryPercent(snapshot)) + " batt")
+function tooltip(profile, cpuTempValue, hasBatteryValue, batteryPercentValue) {
+  var parts = [profile ? profile.label : "MiniSpace"]
+  if (isFinite(cpuTempValue)) parts.push(formatTemp(cpuTempValue))
+  if (hasBatteryValue) parts.push(formatPercent(batteryPercentValue) + " batt")
   return parts.join(" · ")
 }
