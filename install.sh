@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.0/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.1/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.0 - check
+# Use the latest release tag, not necessarily v0.9.1 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -32,15 +32,25 @@ for h in yay paru; do
 done
 [ -n "$AUR_HELPER" ] || die "no AUR helper found (yay or paru). Install one first: https://github.com/Jguer/yay#installation"
 
-say "Installing ryzenadj (AUR, via $AUR_HELPER)"
-# The stable, versioned package - built from a checksummed upstream
-# release tarball (v0.19.0), not the "-git" variant that tracks whatever
-# commit happened to be at HEAD when it last built. Pinned per a
-# marketplace security reviewer's finding on the unpinned "-git" build
-# (omacom/omarchy-plugin-marketplace#16994). ryzenadj-git conflicts with
-# the stable package (same binary, different versioning scheme) and
-# yay's conflict prompt isn't fully covered by --noconfirm, so remove it
-# first rather than let the transaction fail on an unanswered prompt.
+say "Building ryzenadj (AUR) before touching any existing install"
+# Built via a direct AUR clone + makepkg, not through $AUR_HELPER's
+# own install flow, and deliberately BEFORE anything existing is
+# removed: a marketplace reviewer found the previous order (remove the
+# old package, then build+install the new one) could leave a failed
+# build with NEITHER package installed - a real regression from a
+# working setup (omacom/omarchy-plugin-marketplace#16994). Building
+# first means a failure here never touches the existing ryzenadj-git.
+ryzenadj_work="$(mktemp -d)"
+trap 'rm -rf "$ryzenadj_work"' EXIT
+git clone --quiet https://aur.archlinux.org/ryzenadj.git "$ryzenadj_work/ryzenadj"
+(cd "$ryzenadj_work/ryzenadj" && makepkg -s --noconfirm)
+ryzenadj_pkg="$(find "$ryzenadj_work/ryzenadj" -maxdepth 1 -name 'ryzenadj-[0-9]*.pkg.tar.zst' | head -1)"
+[ -n "$ryzenadj_pkg" ] || die "ryzenadj build produced no package - aborting before touching the existing install"
+
+say "Installing the newly built ryzenadj"
+# ryzenadj-git conflicts with the stable package (same binary, different
+# versioning scheme) and only gets removed now that the replacement is
+# already built and verified above.
 # `pacman -Qi` resolves through virtual "provides" (the stable ryzenadj
 # package itself provides "ryzenadj-git", so once it's installed -Qi on
 # the old name finds the NEW package and reports success) - use `-Qq`
@@ -51,23 +61,9 @@ say "Installing ryzenadj (AUR, via $AUR_HELPER)"
 if pacman -Qq | grep -qx ryzenadj-git; then
   sudo pacman -R --noconfirm ryzenadj-git
 fi
-"$AUR_HELPER" -S --needed --noconfirm ryzenadj
+sudo pacman -U --noconfirm "$ryzenadj_pkg"
 
-say "Removing any previous ryzen_smu AUR package"
-# There's no stable, versioned ryzen_smu AUR package, only "-git"
-# variants that always track upstream HEAD at build time - exactly the
-# same unpinned-kernel-module finding. Built from one pinned commit
-# instead, below, bypassing AUR for this one package entirely - which
-# also retires the "two incompatible forks" trap this script used to
-# have to explain (see README git history if curious).
-for pkg in ryzen_smu-dkms-git ryzen_smu_vermeer_phoenix-git; do
-  pacman -Qq | grep -qx "$pkg" || continue
-  say "Removing $pkg"
-  sudo pacman -R --noconfirm "$pkg" "${pkg}-debug" 2>/dev/null \
-    || sudo pacman -R --noconfirm "$pkg"
-done
-
-say "Building ryzen_smu from a pinned upstream commit"
+say "Building ryzen_smu from a pinned upstream commit, before touching any existing install"
 # amkillam/ryzen_smu at one specific, full-length commit SHA - confirmed
 # compatible with ryzenadj's own version check on real V3 hardware (see
 # README "Why ryzen_smu is a real dependency"). Pinning by full SHA is
@@ -79,12 +75,18 @@ say "Building ryzen_smu from a pinned upstream commit"
 # uses a TARGET=/path-autodetection form that isn't what's actually
 # confirmed working here) - it matches the dkms.conf a since-replaced
 # AUR package used, which this exact machine already has running.
+#
+# Same build-before-remove ordering as ryzenadj above: this whole block
+# (clone, checkout, verify, dkms add/build) runs and can fail - most
+# likely `dkms build` over missing kernel headers - without ever
+# touching whatever ryzen_smu AUR package may already be installed and
+# working. Only once the build succeeds does the next section remove it.
 RYZEN_SMU_REPO="https://github.com/amkillam/ryzen_smu.git"
 RYZEN_SMU_COMMIT="d2983668300dd2a598e5a7dc40e71ce0678cc270"
 RYZEN_SMU_VER="d298366"
 
 work_dir="$(mktemp -d)"
-trap 'rm -rf "$work_dir"' EXIT
+trap 'rm -rf "$work_dir" "$ryzenadj_work"' EXIT
 git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
 git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
 actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
@@ -112,6 +114,20 @@ fi
 sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
 sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
   || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
+
+say "Removing any previous ryzen_smu AUR package"
+# There's no stable, versioned ryzen_smu AUR package, only "-git"
+# variants that always track upstream HEAD at build time - exactly the
+# same unpinned-kernel-module finding. Removed only now that the pinned
+# replacement above already built successfully - which also retires the
+# "two incompatible forks" trap this script used to have to explain
+# (see README git history if curious).
+for pkg in ryzen_smu-dkms-git ryzen_smu_vermeer_phoenix-git; do
+  pacman -Qq | grep -qx "$pkg" || continue
+  say "Removing $pkg"
+  sudo pacman -R --noconfirm "$pkg" "${pkg}-debug" 2>/dev/null \
+    || sudo pacman -R --noconfirm "$pkg"
+done
 sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"
 
 say "Loading kernel modules (msr, ryzen_smu) and registering them at boot"

@@ -44,14 +44,26 @@ case "${1:-}" in
   install)
     owner="${SUDO_USER:-}"
     [ -n "$owner" ] && [ "$owner" != "root" ] || { echo "run via sudo from your own account" >&2; exit 1; }
-    verify_sha256 "$HERE/minispace-fand.py" "$EXPECTED_FAND_SHA256"
-    verify_sha256 "$HERE/minispace-fand.service" "$EXPECTED_SERVICE_SHA256"
+    # Stage both files into a root-owned temp directory ONCE, verify those
+    # staged copies, then install from the staged copies rather than
+    # re-reading $HERE a second time - a marketplace reviewer pointed out
+    # that checking $HERE and then separately copying from $HERE again
+    # leaves a window where the checked-out files could change in between
+    # (omacom/omarchy-plugin-marketplace#16994). Once copied here, this
+    # root-owned 0700 directory can't be touched by whatever wrote $HERE.
+    stage="$(mktemp -d)"
+    trap 'rm -rf "$stage"' EXIT
+    chmod 0700 "$stage"
+    cp "$HERE/minispace-fand.py" "$stage/minispace-fand.py"
+    cp "$HERE/minispace-fand.service" "$stage/minispace-fand.service"
+    verify_sha256 "$stage/minispace-fand.py" "$EXPECTED_FAND_SHA256"
+    verify_sha256 "$stage/minispace-fand.service" "$EXPECTED_SERVICE_SHA256"
     install -d -m 0755 -o root -g root /etc/minispace
     printf 'uid=%s\n' "$(id -u "$owner")" > /etc/minispace/fand.conf
     chmod 0644 /etc/minispace/fand.conf
     install -d -m 0755 -o root -g root "$LIB"
-    install -m 0644 -o root -g root "$HERE/minispace-fand.py" "$LIB/minispace-fand.py"
-    install -m 0644 -o root -g root "$HERE/minispace-fand.service" "$UNIT"
+    install -m 0644 -o root -g root "$stage/minispace-fand.py" "$LIB/minispace-fand.py"
+    install -m 0644 -o root -g root "$stage/minispace-fand.service" "$UNIT"
     # ec_sys exposes the standard EC read-only for battery temperature; load
     # it now and at every boot, never with write support.
     printf 'options ec_sys write_support=0\n' > /etc/modprobe.d/minispace-ec_sys.conf

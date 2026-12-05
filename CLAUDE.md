@@ -17,19 +17,40 @@ this file is context, not a substitute for checking current state.
   `review-required` (expected - pkexec, AUR installs, service file). A human
   reviewer (`HANCORE-linux`) found real issues against commit `b19504c`;
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
-  `775311d`. The remaining finding - pinning `install.sh`'s AUR/kernel-module
-  install and `fan/minispace-fan-setup.sh`'s privileged file install to
-  verified artifacts instead of mutable `-git` packages/the live checkout -
-  is now also fixed (version 0.9.0, tag `v0.9.0`): `install.sh` installs the
-  stable `ryzenadj` AUR package (not `-git`) and builds `ryzen_smu` from one
-  pinned, SHA-verified upstream commit via DKMS, bypassing AUR for it
-  entirely; `fan/minispace-fan-setup.sh` verifies both files it installs as
-  root against an embedded SHA256 before touching anything privileged; both
-  README's documented install one-liner and `install.sh`'s own header now
-  point at a tagged release URL instead of the mutable `main` branch. Not
-  yet reported back to the issue - check it for new comments/labels before
-  assuming this status is current, and decide whether another summary
-  comment is warranted once this lands.
+  `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
+  privileged files installed straight from the mutable checkout) went
+  through **two rounds**: version 0.9.0 (tag `v0.9.0`) pinned `ryzenadj` to
+  the stable AUR package, built `ryzen_smu` from one SHA-verified upstream
+  commit via DKMS bypassing AUR entirely, added an embedded-SHA256 check to
+  `fan/minispace-fan-setup.sh` before its privileged installs, and pointed
+  README's/`install.sh`'s own documented one-liner at a tagged release
+  instead of mutable `main`. The reviewer re-reviewed that commit fast and
+  found two more real issues, now also fixed (version 0.9.1, tag `v0.9.1`):
+  - **TOCTOU in `fan-setup.sh`**: it checked `$HERE/minispace-fand.{py,service}`
+    then separately re-opened the same mutable path to copy it - a window
+    where the checkout could change between check and use. Fixed by staging
+    both files into a root-owned `mktemp -d` once, verifying *those* staged
+    copies, and installing only from the staged copies from then on.
+  - **Remove-before-verify ordering in `install.sh`**: it removed the
+    existing `ryzenadj-git`/`ryzen_smu-*-git` packages *before* confirming
+    the replacements actually built - a failed download or `dkms build`
+    could've left neither the old nor the new package working. Fixed by
+    reordering: build+verify the replacement completely (via a direct AUR
+    clone + `makepkg` for ryzenadj, `dkms add`/`build` without `install` for
+    ryzen_smu) *before* removing anything old; only remove the old package
+    once the new one is confirmed built.
+  - The reviewer also noted (not yet fixed, and may not be fully fixable
+    within Omarchy's plugin model): `fan-setup.sh` is still *run* as root
+    straight from the mutable checkout, so checksum-verifying the files it
+    installs doesn't protect against someone editing `fan-setup.sh` itself
+    (e.g. its own pinned hashes) before `sudo` runs it. This is the same
+    trust boundary the whole plugin already has - Omarchy's own
+    `omarchy plugin add` prompt already warns plugins "run as arbitrary,
+    unsandboxed code" - and there's no plugin-signing mechanism in the
+    ecosystem to lean on. Worth a reply to the issue acknowledging this
+    rather than claiming it's fully closed.
+  Not yet reported back to the issue - check it for new comments/labels
+  before assuming this status is current.
   - One loose end found live-testing this on the real V3: right after the
     DKMS rebuild, `ryzenadj -i`'s compatibility check sometimes doesn't
     report success for several seconds (fixed with a ~12s retry loop in
@@ -103,10 +124,23 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (`.../v0.9.0/install.sh`) so what a user reads in
-  `less` before running is guaranteed to be what actually runs - `main` can
-  move between the read and the run. Bump the tag in both places whenever a
-  new release is cut.
+  a tagged release path (currently `.../v0.9.1/install.sh`) so what a user
+  reads in `less` before running is guaranteed to be what actually runs -
+  `main` can move between the read and the run. Bump the tag in both places
+  whenever a new release is cut.
+- **Check, then use the SAME bytes - never re-open a mutable path a second
+  time after checking it.** `fan-setup.sh` originally verified
+  `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`
+  again to install it - a reviewer caught the TOCTOU window between those
+  two reads. Fixed by copying into a root-owned `mktemp -d` once, verifying
+  *that* staged copy, and installing only from the staged copy afterward.
+- **Verify a replacement is fully built before removing what it replaces.**
+  `install.sh` originally removed `ryzenadj-git`/`ryzen_smu-*-git` before
+  confirming the pinned replacement actually built - a reviewer pointed out
+  a failed download or `dkms build` could leave neither working. Now it
+  builds-and-verifies first (AUR clone + `makepkg` for ryzenadj, `dkms
+  add`/`build` without `install` for ryzen_smu), and only removes the old
+  package once the new one is confirmed built.
 
 ## Where things live
 
