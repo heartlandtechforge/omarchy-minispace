@@ -91,10 +91,15 @@ case "$cmd" in
       exit 1
     fi
 
-    # One pkexec call for both the TDP write and the EPP write, so switching
-    # profiles prompts for authentication at most once rather than per-file.
+    # One pkexec call for the TDP write, the EPP write, and a verification
+    # read, so switching profiles prompts for authentication at most once
+    # rather than per-file (or per-check). `rc` captures the TDP/EPP chain's
+    # own exit status before the verification read runs, so a read-only
+    # `ryzenadj -i` failure (e.g. ryzen_smu not loaded) never masks it as a
+    # set failure, and never lets a successful verify mask a real one.
     priv_cmd="'$ryzenadj_bin' --stapm-limit=$stapm --fast-limit=$fast --slow-limit=$slow --tctl-temp=$tctl"
     priv_cmd="$priv_cmd && for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
+    priv_cmd="$priv_cmd; rc=\$?; '$ryzenadj_bin' -i; exit \$rc"
 
     if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
       echo "error: profile switch failed - see /tmp/minispace.err" >&2
@@ -102,6 +107,35 @@ case "$cmd" in
       echo "  no polkit agent running, or ryzenadj unsupported on this chip." >&2
       exit 1
     fi
+
+    # Verify the write actually landed, rather than trusting pkexec's exit
+    # code alone. Only fast-limit/slow-limit/tctl-temp are checked: they're
+    # static setpoints and should match what we asked for (within rounding).
+    # stapm-limit is deliberately skipped - it's AMD's STAPM model, a live
+    # register that drifts over time on its own even with nothing changed
+    # (confirmed 2026-12-05: idle reads 2s apart varied 28-34W), so comparing
+    # it to the requested value would flag constant false positives.
+    get_limit() {  # get_limit <label-pattern>
+      awk -F'|' -v pat="$1" '$2 ~ pat { v=$3; gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }' /tmp/minispace.out
+    }
+    check_limit() {  # check_limit <label> <actual> <requested-watts> <tolerance-watts>
+      local label="$1" actual="$2" requested="$3" tol="$4"
+      if [ -z "$actual" ]; then
+        echo "note: could not verify $label (no readback - is ryzen_smu loaded? see README)" >&2
+        return
+      fi
+      awk -v a="$actual" -v r="$requested" -v t="$tol" -v l="$label" '
+        BEGIN {
+          diff = r - a; if (diff < 0) diff = -diff
+          if (diff > t) {
+            if (a < r) printf "note: %s requested %.1fW, platform applied %.1fW - likely a firmware/SMU ceiling below what was asked, not a failure (see README Benchmarks)\n", l, r, a
+            else printf "note: %s requested %.1fW, platform reports %.1fW (higher than requested - unexpected)\n", l, r, a
+          }
+        }' >&2
+    }
+    check_limit "fast-limit" "$(get_limit "PPT LIMIT FAST")" "$(awk -v f="$fast" 'BEGIN { print f / 1000 }')" 0.5
+    check_limit "slow-limit" "$(get_limit "PPT LIMIT SLOW")" "$(awk -v s="$slow" 'BEGIN { print s / 1000 }')" 0.5
+    check_limit "tctl-temp"  "$(get_limit "THM LIMIT CORE")" "$tctl" 0.5
 
     echo "$key" > "$STATE_FILE"
 
