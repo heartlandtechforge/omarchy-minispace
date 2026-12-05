@@ -33,12 +33,20 @@ relevant hardware functions, and this plugin's Linux equivalent:
 
 Checked the actual code rather than assume, since this gets asked: most of MiniSpace
 works on any Omarchy machine with an AMD Ryzen chip `ryzenadj`/`ryzen_smu` supports,
-not just Minisforum hardware.
+not just Minisforum hardware. **The real dividing line is AMD vs. Intel, not brand** -
+`ryzenadj`/`ryzen_smu` talk directly to AMD's SMU, with no equivalent code path for
+Intel's RAPL/MSR-based power limits, so TDP profiles simply don't apply to an Intel
+machine regardless of who made it. A Ryzen mini PC from any other vendor - a
+Minisforum UM-series box, a Beelink SER-series, a GMKtec, whatever - is the relevant
+comparison, not "is it a Minisforum."
 
 - **Stats dashboard** (CPU/GPU/SSD/Wi-Fi/battery temps, mem, disk, brightness): reads
-  generic `/proc`/`/sys`/hwmon. Nothing V3-specific.
+  generic `/proc`/`/sys`/hwmon. Nothing V3-specific, nothing AMD-specific either -
+  works on an Intel mini PC too.
 - **TDP profiles** (`minispace-mode.sh` + `ryzenadj`): standard AMD SMU registers
-  (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all. The wattage
+  (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all - e.g. the
+  Minisforum UM790 Pro's Ryzen 9 7940HS ("Phoenix") is one of `ryzenadj`'s
+  better-supported chips, arguably more so than the V3's own 8840U. The wattage
   numbers in `profiles.json` are tuned to the 8840U's envelope - edit
   `~/.config/minispace/profiles.json` (the existing user-override path) for a
   different chip's TDP range; no code change needed.
@@ -52,13 +60,22 @@ not just Minisforum hardware.
   so those profiles adapt automatically to whatever panel is actually connected
   instead of assuming 165Hz. The panel's `switchRefreshRate` setting (default on) lets
   you disable refresh-switching entirely if you don't want profile switches touching
-  the display at all - TDP and EC fan mode still switch either way.
+  the display at all - TDP and EC fan mode still switch either way. All of this
+  assumes the device has its own integrated panel, like the V3's tablet screen - on a
+  desktop-style mini PC with no built-in display (a UM790 Pro, most NUC-style boxes),
+  there's no "device's own panel" to match, so this feature is closer to a no-op:
+  mechanically harmless, just not very useful when you're driving an external monitor.
 - **EC fan control** (`minispace-fand`): the one genuinely hardware-locked piece -
   talks to the V3's embedded controller using command bytes reverse-engineered from
   Minisforum's own Windows DLL. Other Minisforum models almost certainly have a
   different EC command set - **including the V3SE**, despite the name, see Known gaps
   - so this won't work on them, or on non-Minisforum hardware; it's an explicit
-  DMI-checked whitelist, not a guess, and refuses cleanly on anything not on it.
+  DMI-checked whitelist, not a guess, and refuses cleanly on anything not on it. A
+  desktop-style mini PC plausibly exposes fan RPM through a plain Super I/O chip over
+  standard `hwmon` instead of a bespoke vendor channel like the V3's - the dashboard's
+  existing hwmon fallback (see Stats dashboard above) would just work there, no code
+  needed - but that's unverified on any specific model; check your own box's
+  `sensors`/`fan1_input` output rather than assume either way.
   Already degrades gracefully (see Fan) - if the service isn't there or doesn't
   respond, the dashboard just omits fan RPM/EC mode, nothing breaks. Extending this to
   another model needs someone with that actual hardware to reverse-engineer its EC
