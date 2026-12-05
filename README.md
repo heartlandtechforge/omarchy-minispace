@@ -1,15 +1,17 @@
 # MiniSpace
 
 An Omarchy bar-widget plugin: a Minisforum Space-style power-mode switcher
-and hardware dashboard, built for Minisforum mini PCs on Linux instead of
-Windows. Built against this machine's hardware (Minisforum V3, AMD Ryzen 7
-8840U "Hawk Point").
+and hardware dashboard, written for and tested live on a Minisforum V3
+tablet (AMD Ryzen 7 8840U "Hawk Point") on Linux instead of Windows.
 
-**This has not been run on an actual Omarchy/Hyprland/Quickshell box** - it
-was written on a Windows machine by reverse-reading the installed
-`Minisforum Space.exe` (an Electron app) and matching the real file/manifest
-layout of two shipped Omarchy plugins (`joamag.sysmon`, `aarushdalal/omarchy-cloud-sync`).
-Treat it as a strong first draft: install it, watch what breaks, fix it there.
+**Most of it isn't actually V3-specific.** The dashboard, TDP profiles
+(AMD via `ryzenadj`, Intel via RAPL), and refresh-rate switching are all
+generic enough to work on other mini PCs - AMD or Intel, Minisforum or not.
+EC fan control is the one genuinely hardware-locked piece, limited by an
+explicit allowlist to the exact V3 board it was reverse-engineered on. See
+Portability below for the real breakdown of what generalizes and what
+doesn't, and Known gaps for what's asked for but not yet verified on other
+hardware (a V3SE, an Intel chip).
 
 ## What Minisforum Space actually does (and how this maps)
 
