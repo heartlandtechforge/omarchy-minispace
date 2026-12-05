@@ -80,24 +80,25 @@ Max mostly buys heat and fan noise.
 **2026-12-05 update, with `ryzen_smu` actually installed:** the above was measured
 without any way to read `ryzenadj`'s applied limits back (see the `ryzen_smu` section
 above) - everything came from external temp/fan/power observation. With real readback
-now working, two things explain *why* Max plateaus rather than just confirming *that*
-it does:
+now working:
 
-- `STAPM LIMIT` is not a static ceiling. Five reads taken two seconds apart at idle, no
-  changes in between, returned 28.0 / 33.9 / 33.2 / 28.4 / 28.0W. STAPM is AMD's
-  **Skin-Temperature-Aware Power Management** loop - it continuously re-targets
-  sustained power to hold a skin-temp setpoint (`apu-skin-temp`, 45C by default), so it
-  self-throttles sustained draw independent of Tctl. The "cooler-limited above 35W"
-  result above is this loop clamping sustained power toward the high-20s/low-30s watts
-  to hold 45C skin temp, not (only) die-temp throttling.
-  - `--stt-apu` (skin-temp target) is therefore a second real lever, separate from
-    `--stapm-limit`: raising it lets STAPM climb higher before the loop clamps it,
-    at the cost of a hotter-to-touch case. Not tried yet.
 - A 165s all-core `stress-ng --cpu 16` run on Max sawtoothed Tctl 67C -> 90C -> ~70C
   repeatedly (hits the 90C `tctl-temp` ceiling, throttles back, climbs again) rather
-  than settling flat - fan topped at 6759rpm, matching the 6900-7200rpm range above.
-  Short Fast/Slow boost windows (53W/43W as requested) still land fine; it's only the
-  long-term sustained number that the STT loop pulls down.
+  than settling flat; `STAPM VALUE` (sustained draw) landed around 44-48W during the
+  loaded parts of that cycle - matching the original 47-48W avg-power estimate above
+  almost exactly, a good cross-check that the original external-measurement method was
+  accurate. Fan topped at 6759rpm, matching the 6900-7200rpm range above.
+- Idle reads of `STAPM LIMIT` taken a few seconds apart with nothing else changing
+  drifted between 28-34W, which initially looked like AMD's skin-temp-aware power loop
+  (`--apu-skin-temp`, default 45C) actively suppressing sustained draw. Tried raising
+  it to 50/60/85C under real `stress-ng` load expecting more sustained wattage - got
+  identical results each time (STAPM mid-40s, Tctl pegged at 90.2C), including a
+  same-conditions re-test back at the 45C default. So under genuine sustained full-core
+  load, `apu-skin-temp` makes **no measurable difference** here: Tctl hits its 90C
+  ceiling and throttles before the skin-temp loop ever binds. The idle drift above is
+  real but isn't a usable lever - it doesn't reflect what happens once the chip is
+  actually under load. Max's ~45-48W sustained is governed by `tctl-temp` (die temp)
+  and the V3's cooler, full stop; there's no second knob behind it.
 
 The Quiet/Balanced/Performance Hz values aren't a guess - they're read straight out of
 `%APPDATA%\minisforum_space\logs\main.log` on the real Windows install, which logs every
