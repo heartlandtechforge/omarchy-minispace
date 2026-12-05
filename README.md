@@ -269,6 +269,16 @@ idle fan from ~2920 to ~2800 rpm. Under a sustained all-core load at the Max pro
 APU reaches 90C and the fan climbs to **~6800 rpm** - far past the 4200 rpm the stock app
 lists for Performance.
 
+Confirmed again 2026-12-05 across three separate `stress-ng --cpu 16` runs (logged
+alongside the undervolt/prochot-ramp testing above): fan RPM tracked Tctl's
+throttle-crash-recover sawtooth almost exactly in lockstep, climbing within a few
+seconds of each Tctl rise and dropping just as fast on each crash - direct live
+confirmation that the EC fan curve is reading real-time temperature, not some slower
+averaged value. Peaked at 6845rpm across those three runs (5400-6845rpm range
+overall); consistent with the ~6800rpm figure here, though a bit under the Benchmarks
+table's 6900-7200rpm upper bound - plausibly just needs a longer heat-soak than these
+~100-165s runs gave it, not a correction, so both figures are left as measured.
+
 **There is no fixed "100%" fan command.** Each EC mode is a temperature curve; Performance
 (mode 3, the **Max** button) is the most aggressive one the firmware has, reaching full
 speed (~6800 rpm) when the APU is hot. That's what "full speed" in the Windows app was:
