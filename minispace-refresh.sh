@@ -5,6 +5,13 @@
 #
 #   minispace-refresh.sh list        rates available on the focused monitor
 #   minispace-refresh.sh set <hz>    switch to one of them
+#   minispace-refresh.sh set max     switch to the focused monitor's own
+#                                     highest available rate - probed fresh
+#                                     each call via `list`, not hardcoded, so
+#                                     a profile using this adapts to whatever
+#                                     panel is actually connected (the V3's
+#                                     165Hz, or a different machine's 60/120/
+#                                     240Hz/whatever its own EDID reports)
 #
 # Panels listed in displays.json (or ~/.config/minispace/displays.json) get
 # custom modelines generated from their base timing, which unlocks rates the
@@ -85,6 +92,10 @@ case "${1:-}" in
 esac
 
 target="${2:-}"
+if [ "$target" = "max" ]; then
+  target=$(list_rates | tr ',' '\n' | sort -n | tail -1)
+  [ -n "$target" ] || { echo "error: could not determine a max refresh rate for ${name}" >&2; exit 1; }
+fi
 [[ "$target" =~ ^[0-9]+$ ]] || usage
 
 if ! list_rates | tr ',' '\n' | grep -qx "$target"; then

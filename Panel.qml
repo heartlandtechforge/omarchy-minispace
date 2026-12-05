@@ -30,6 +30,7 @@ Panel {
   readonly property bool showLabel: setting("showLabel", true) === true
   readonly property int refreshIntervalSec: Math.max(1, Math.round(Number(setting("refreshIntervalSec", 3)) || 3))
   readonly property int tctlTemp: Math.max(70, Math.round(Number(setting("tctlTemp", 95)) || 95))
+  readonly property bool switchRefreshRate: setting("switchRefreshRate", true) === true
 
   readonly property string statsScript: String(Qt.resolvedUrl("minispace-stats.sh")).replace(/^file:\/\//, "")
   readonly property string modeScript: String(Qt.resolvedUrl("minispace-mode.sh")).replace(/^file:\/\//, "")
@@ -137,7 +138,7 @@ Panel {
     lastError = ""
     statusText = ""
     pendingProfileKey = key
-    modeProc.command = [root.modeScript, "set", key, String(root.tctlTemp)]
+    modeProc.command = [root.modeScript, "set", key, String(root.tctlTemp), root.switchRefreshRate ? "1" : "0"]
     modeProc.running = true
   }
 

@@ -2,8 +2,8 @@
   { "key": "silent", "label": "Silent", "watts": 12, "maxHz": 60, "ecMode": 1 },
   { "key": "quiet", "label": "Quiet", "watts": 15, "maxHz": 60, "ecMode": 1 },
   { "key": "balanced", "label": "Balanced", "wattsSlow": 18, "wattsStapm": 20, "wattsFast": 22, "maxHz": 60, "ecMode": 2 },
-  { "key": "performance", "label": "Performance", "watts": 28, "maxHz": 165, "ecMode": 3 },
-  { "key": "boost", "label": "Gaming", "watts": 35, "maxHz": 165, "ecMode": 3 },
+  { "key": "performance", "label": "Performance", "watts": 28, "maxHz": "max", "ecMode": 3 },
+  { "key": "boost", "label": "Gaming", "watts": 35, "maxHz": "max", "ecMode": 3 },
   { "key": "gaming60", "label": "Gaming", "watts": 35, "maxHz": 60, "ecMode": 3 },
-  { "key": "max", "label": "Max", "watts": 45, "maxHz": 165, "ecMode": 3 }
+  { "key": "max", "label": "Max", "watts": 45, "maxHz": "max", "ecMode": 3 }
 ]

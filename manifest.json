@@ -21,7 +21,8 @@
     "defaults": {
       "refreshIntervalSec": 3,
       "showLabel": true,
-      "tctlTemp": 95
+      "tctlTemp": 95,
+      "switchRefreshRate": true
     },
     "schema": [
       {
@@ -47,6 +48,12 @@
         "max": 100,
         "step": 1,
         "defaultValue": 95
+      },
+      {
+        "key": "switchRefreshRate",
+        "type": "boolean",
+        "label": "Also switch display refresh rate when changing power profiles",
+        "defaultValue": true
       }
     ]
   }

@@ -29,6 +29,41 @@ relevant hardware functions, and this plugin's Linux equivalent:
 | `getScreenBrightness()` / `setScreenBrightness()` | `minispace-brightness.sh` via `brightnessctl` |
 | `getComputerModel/Name/Serial()` | DMI (`/sys/class/dmi/id/*`) |
 
+## Portability (built for the V3, but most of it isn't V3-specific)
+
+Checked the actual code rather than assume, since this gets asked: most of MiniSpace
+works on any Omarchy machine with an AMD Ryzen chip `ryzenadj`/`ryzen_smu` supports,
+not just Minisforum hardware.
+
+- **Stats dashboard** (CPU/GPU/SSD/Wi-Fi/battery temps, mem, disk, brightness): reads
+  generic `/proc`/`/sys`/hwmon. Nothing V3-specific.
+- **TDP profiles** (`minispace-mode.sh` + `ryzenadj`): standard AMD SMU registers
+  (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all. The wattage
+  numbers in `profiles.json` are tuned to the 8840U's envelope - edit
+  `~/.config/minispace/profiles.json` (the existing user-override path) for a
+  different chip's TDP range; no code change needed.
+- **Refresh-rate switching**: `minispace-refresh.sh` only applies a custom modeline
+  when the connected panel matches a `displays.json` entry (currently just the V3's
+  exact panel, matched by its EDID string). Anywhere else, it already falls back to
+  Hyprland's own natively-advertised modes - no error, no V3 assumption baked in.
+  `maxHz` in a profile can also be the sentinel `"max"` instead of a literal number
+  (used by Performance/Gaming·165Hz/Max) - resolved fresh on every switch to *this*
+  monitor's own highest currently-available rate via `minispace-refresh.sh set max`,
+  so those profiles adapt automatically to whatever panel is actually connected
+  instead of assuming 165Hz. The panel's `switchRefreshRate` setting (default on) lets
+  you disable refresh-switching entirely if you don't want profile switches touching
+  the display at all - TDP and EC fan mode still switch either way.
+- **EC fan control** (`minispace-fand`): the one genuinely hardware-locked piece -
+  talks to the V3's embedded controller using command bytes reverse-engineered from
+  Minisforum's own Windows DLL. Other Minisforum models almost certainly have a
+  different EC command set; this won't work on them, or on non-Minisforum hardware.
+  Already degrades gracefully (see Fan) - if the service isn't there or doesn't
+  respond, the dashboard just omits fan RPM/EC mode, nothing breaks. Extending this to
+  another model needs someone with that actual hardware to reverse-engineer its EC
+  command set the same way (pull apart that board's Minisforum Space DLL, or sniff the
+  EC port traffic directly) - not something solvable generically without the hardware
+  in hand.
+
 ## Profiles
 
 Stock Minisforum Space only ever gives you 3 fixed presets. This plugin ships 7, each
@@ -41,10 +76,14 @@ itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop i
 | Silent | 12W | 60Hz | 1 (Quiet) |
 | Quiet | 15W | 60Hz | 1 (Quiet) |
 | Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz | 2 (Balanced) |
-| Performance | 28W | 165Hz | 3 (Max) |
-| Gaming (`boost`) | 35W | 165Hz | 3 (Max) |
+| Performance | 28W | `max` (165Hz on the V3) | 3 (Max) |
+| Gaming (`boost`) | 35W | `max` (165Hz on the V3) | 3 (Max) |
 | Gaming (`gaming60`) | 35W | 60Hz | 3 (Max) |
-| Max | 45W | 165Hz | 3 (Max) |
+| Max | 45W | `max` (165Hz on the V3) | 3 (Max) |
+
+`max` is a sentinel, not a hardcoded number - resolved fresh on every switch to
+whatever the connected panel's own highest available rate actually is (see
+Portability above), so these three adapt to other hardware automatically.
 
 The two **Gaming** profiles are the same 35W TDP/fan curve (what used to be the single
 profile labelled "Boost" - the `key` is still `boost`, only the panel label changed),

@@ -26,7 +26,9 @@ profiles_file() {
 usage() {
   echo "usage: $0 get" >&2
   echo "       $0 list" >&2
-  echo "       $0 set <profile-key> <tctlTemp>" >&2
+  echo "       $0 set <profile-key> <tctlTemp> [applyRefresh:0|1]" >&2
+  echo "         applyRefresh defaults to 1; pass 0 to leave the display" >&2
+  echo "         refresh rate alone (TDP/EC fan mode still switch)" >&2
   exit 1
 }
 
@@ -41,18 +43,28 @@ case "$cmd" in
     ;;
 
   # Emits "key<TAB>label<TAB>wattsLabel<TAB>maxHz<TAB>wattsNum<TAB>ecMode" per profile,
-  # in profiles.json order, for the panel to render as buttons.
+  # in profiles.json order, for the panel to render as buttons. A profile's
+  # maxHz can be the sentinel "max" (resolve to this monitor's own highest
+  # available rate, probed fresh) instead of a literal number - resolved
+  # here, once, to an actual number before the panel ever sees it, since the
+  # QML side does plain numeric comparisons (maxHz > 0) and has no notion of
+  # the sentinel.
   list)
     require_jq
     pf="$(profiles_file)"
-    jq -r '.[] | [
+    resolved_max=0
+    if jq -e '.[] | select(.maxHz == "max")' "$pf" >/dev/null 2>&1; then
+      resolved_max=$("$SCRIPT_DIR/minispace-refresh.sh" list 2>/dev/null | tr ',' '\n' | sort -n | tail -1)
+      [[ "$resolved_max" =~ ^[0-9]+$ ]] || resolved_max=0
+    fi
+    jq -r --arg resolvedMax "$resolved_max" '.[] | [
       .key,
       .label,
       (if .wattsSlow and .wattsFast and (.wattsSlow != .wattsFast)
         then "\(.wattsSlow)-\(.wattsFast)W"
         else "\((.wattsStapm // .watts))W"
         end),
-      (.maxHz // 0 | tostring),
+      (if .maxHz == "max" then $resolvedMax else (.maxHz // 0 | tostring) end),
       ((.wattsStapm // .watts) | tostring),
       (.ecMode // 0 | tostring)
     ] | @tsv' "$pf"
@@ -62,6 +74,7 @@ case "$cmd" in
     require_jq
     key="${2:-}"
     tctl="${3:-95}"
+    applyRefresh="${4:-1}"
     [ -n "$key" ] || usage
 
     pf="$(profiles_file)"
@@ -139,7 +152,7 @@ case "$cmd" in
 
     echo "$key" > "$STATE_FILE"
 
-    if [ -n "$maxHz" ] && [ "$maxHz" != "0" ] && [ "$maxHz" != "null" ]; then
+    if [ "$applyRefresh" != "0" ] && [ -n "$maxHz" ] && [ "$maxHz" != "0" ] && [ "$maxHz" != "null" ]; then
       "$SCRIPT_DIR/minispace-refresh.sh" set "$maxHz" >/dev/null 2>&1 || true
     fi
 
