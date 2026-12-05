@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.1/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.2/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.1 - check
+# Use the latest release tag, not necessarily v0.9.2 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -32,7 +32,7 @@ for h in yay paru; do
 done
 [ -n "$AUR_HELPER" ] || die "no AUR helper found (yay or paru). Install one first: https://github.com/Jguer/yay#installation"
 
-say "Building ryzenadj (AUR) before touching any existing install"
+say "Building ryzenadj (AUR, pinned recipe revision) before touching any existing install"
 # Built via a direct AUR clone + makepkg, not through $AUR_HELPER's
 # own install flow, and deliberately BEFORE anything existing is
 # removed: a marketplace reviewer found the previous order (remove the
@@ -40,17 +40,36 @@ say "Building ryzenadj (AUR) before touching any existing install"
 # build with NEITHER package installed - a real regression from a
 # working setup (omacom/omarchy-plugin-marketplace#16994). Building
 # first means a failure here never touches the existing ryzenadj-git.
+#
+# The AUR repo itself is a moving target (any AUR maintainer can push a
+# new PKGBUILD at any time) - a second reviewer pass pointed out that
+# cloning it unpinned meant the *recipe*, not just ryzenadj's own
+# upstream source, was still unpinned. Checked out at one specific full
+# commit SHA instead, same pin-by-SHA pattern as ryzen_smu below
+# (confirmed this commit's PKGBUILD builds pkgver=0.19.0 pkgrel=1, the
+# version this script has always targeted).
+RYZENADJ_AUR_COMMIT="3534651beaca51f5a9ebb5502167e9d003d3dcb0"
 ryzenadj_work="$(mktemp -d)"
 trap 'rm -rf "$ryzenadj_work"' EXIT
 git clone --quiet https://aur.archlinux.org/ryzenadj.git "$ryzenadj_work/ryzenadj"
+git -C "$ryzenadj_work/ryzenadj" checkout --quiet "$RYZENADJ_AUR_COMMIT"
+ryzenadj_actual_commit="$(git -C "$ryzenadj_work/ryzenadj" rev-parse HEAD)"
+[ "$ryzenadj_actual_commit" = "$RYZENADJ_AUR_COMMIT" ] \
+  || die "ryzenadj AUR checkout landed on $ryzenadj_actual_commit, not the pinned $RYZENADJ_AUR_COMMIT - refusing to build it"
 (cd "$ryzenadj_work/ryzenadj" && makepkg -s --noconfirm)
 ryzenadj_pkg="$(find "$ryzenadj_work/ryzenadj" -maxdepth 1 -name 'ryzenadj-[0-9]*.pkg.tar.zst' | head -1)"
 [ -n "$ryzenadj_pkg" ] || die "ryzenadj build produced no package - aborting before touching the existing install"
 
 say "Installing the newly built ryzenadj"
 # ryzenadj-git conflicts with the stable package (same binary, different
-# versioning scheme) and only gets removed now that the replacement is
-# already built and verified above.
+# versioning scheme). pacman has no --noconfirm-safe way to resolve a
+# package-name conflict and install the replacement in one transaction
+# (its automatic conflict-removal prompt defaults to refuse under
+# --noconfirm, and there's no --ask equivalent in this pacman version) -
+# so the old package is explicitly removed first, which is the gap a
+# reviewer flagged: a failure installing the new .pkg.tar.zst right
+# after would leave neither installed. Mitigated with a real rollback:
+# if the new install fails, restore the old package from pacman's cache.
 # `pacman -Qi` resolves through virtual "provides" (the stable ryzenadj
 # package itself provides "ryzenadj-git", so once it's installed -Qi on
 # the old name finds the NEW package and reports success) - use `-Qq`
@@ -58,10 +77,23 @@ say "Installing the newly built ryzenadj"
 # already gone on a re-run when it never was, or (as happened once while
 # testing this) a plain remove targets a name that was never literally
 # installed and fails with "target not found".
+old_ryzenadj_cache=""
 if pacman -Qq | grep -qx ryzenadj-git; then
+  old_ryzenadj_cache="$(pacman -Qi ryzenadj-git | awk -F': ' '
+    /^Name/{n=$2} /^Version/{v=$2} /^Architecture/{a=$2}
+    END{print "/var/cache/pacman/pkg/" n "-" v "-" a ".pkg.tar.zst"}')"
   sudo pacman -R --noconfirm ryzenadj-git
 fi
-sudo pacman -U --noconfirm "$ryzenadj_pkg"
+if ! sudo pacman -U --noconfirm "$ryzenadj_pkg"; then
+  if [ -n "$old_ryzenadj_cache" ] && [ -f "$old_ryzenadj_cache" ]; then
+    echo "warning: installing the new ryzenadj failed - restoring ryzenadj-git from cache" >&2
+    sudo pacman -U --noconfirm "$old_ryzenadj_cache" \
+      || echo "error: restoring ryzenadj-git from cache also failed - reinstall manually: $AUR_HELPER -S ryzenadj-git" >&2
+  else
+    echo "error: no cached ryzenadj-git package found to restore - reinstall manually: $AUR_HELPER -S ryzenadj-git" >&2
+  fi
+  die "failed to install the new ryzenadj package"
+fi
 
 say "Building ryzen_smu from a pinned upstream commit, before touching any existing install"
 # amkillam/ryzen_smu at one specific, full-length commit SHA - confirmed
@@ -122,13 +154,24 @@ say "Removing any previous ryzen_smu AUR package"
 # replacement above already built successfully - which also retires the
 # "two incompatible forks" trap this script used to have to explain
 # (see README git history if curious).
+#
+# A reviewer asked for a tested rollback path here too. `dkms install`
+# at this point is just copying the already-built, already-verified .ko
+# and running depmod - a much smaller failure surface than a network
+# download, and not something a plain re-install can meaningfully
+# "roll back" to (the old AUR package's own module was already removed
+# from the DKMS tree above, so restoring it means reinstalling that
+# whole package, not just undoing one file copy). A clear, actionable
+# error instead of a silent half-installed state is the honest version
+# of that ask for this specific step.
 for pkg in ryzen_smu-dkms-git ryzen_smu_vermeer_phoenix-git; do
   pacman -Qq | grep -qx "$pkg" || continue
   say "Removing $pkg"
   sudo pacman -R --noconfirm "$pkg" "${pkg}-debug" 2>/dev/null \
     || sudo pacman -R --noconfirm "$pkg"
 done
-sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"
+sudo dkms install "ryzen_smu/$RYZEN_SMU_VER" \
+  || die "dkms install failed after a successful build - the ryzen_smu module is not installed. Check 'dkms status' and 'journalctl -xe', then try: sudo dkms install ryzen_smu/$RYZEN_SMU_VER"
 
 say "Loading kernel modules (msr, ryzen_smu) and registering them at boot"
 sudo modprobe msr

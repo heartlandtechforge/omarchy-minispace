@@ -47,8 +47,35 @@ this file is context, not a substitute for checking current state.
     trust boundary the whole plugin already has - Omarchy's own
     `omarchy plugin add` prompt already warns plugins "run as arbitrary,
     unsandboxed code" - and there's no plugin-signing mechanism in the
-    ecosystem to lean on. Worth a reply to the issue acknowledging this
-    rather than claiming it's fully closed.
+    ecosystem to lean on. Mentioned honestly rather than claimed fixed.
+  The reviewer re-reviewed `41b6c1e` (v0.9.1) fast too and found two more
+  **Medium** issues, now also fixed (version 0.9.2, tag `v0.9.2`):
+  - **The AUR `ryzenadj` recipe itself was unpinned**: `install.sh` cloned
+    `aur.archlinux.org/ryzenadj.git` at whatever HEAD happened to be, not a
+    fixed commit - the PKGBUILD recipe is just as much a moving target as
+    an unpinned source tarball. Fixed by checking out one specific full
+    commit SHA (`3534651be...`, confirmed its PKGBUILD builds pkgver
+    0.19.0-1, the version this script has always targeted), same
+    pin-by-SHA pattern as `ryzen_smu`.
+  - **Package/module replacement still isn't one atomic transaction**:
+    even with build-before-remove (v0.9.1), the actual swap is still two
+    separate steps (`pacman -R` old, then `pacman -U`/`dkms install` new)
+    - a failure in the second step leaves neither working. Investigated
+    pacman's own flags first (`pacman -U --help`, no `--ask`/equivalent in
+    this pacman version - its automatic conflict-removal prompt only has
+    a refuse-by-default choice under `--noconfirm`, no way to make it one
+    transaction without an interactive answer) before concluding a single
+    transaction genuinely isn't available here. Added a tested rollback
+    instead: the ryzenadj swap now caches the old package's exact
+    name+version+arch before removing it and restores it from pacman's
+    package cache if the new install fails. The ryzen_smu dkms swap gets a
+    clear, actionable error pointing at `dkms status`/`journalctl` instead
+    - full auto-rollback there would mean rebuilding and reinstalling the
+    whole old AUR package after its dkms entry is already gone, which is
+    a much bigger surface for a very low-probability failure (`dkms
+    install` at that point is just a file copy + depmod, not a network
+    fetch). Documented this trade-off plainly rather than overclaim a
+    rollback that doesn't really exist for that one step.
   Not yet reported back to the issue - check it for new comments/labels
   before assuming this status is current.
   - One loose end found live-testing this on the real V3: right after the
@@ -112,10 +139,14 @@ this file is context, not a substitute for checking current state.
   public README before being replaced with inline instructions. Check an
   artifact's share state before linking it anywhere public.
 - **Pin to a full git commit SHA, not a branch or AUR `-git` package, when
-  something has to be built from a mutable upstream with no stable release.**
-  `install.sh`'s `ryzen_smu` build does this - a full 40-char SHA can only
-  ever resolve to one exact tree, which a branch name or tag can't promise.
-  Verify the checkout actually landed on the pinned SHA before building.
+  something has to be built from a mutable upstream with no stable release -
+  and remember the build *recipe* is a separate moving target from the
+  upstream *source*.** `install.sh` pins both: `ryzen_smu`'s upstream repo,
+  and separately the AUR `ryzenadj` repo's own PKGBUILD (a reviewer caught
+  that the recipe clone was unpinned even after the source tarball it
+  builds was already checksummed). A full 40-char SHA can only ever resolve
+  to one exact tree, which a branch name or tag can't promise. Verify the
+  checkout actually landed on the pinned SHA before building, both places.
 - **Verify an embedded checksum before any privileged install action**, when
   a root-run script installs files from its own working-copy checkout rather
   than a signed release. `fan/minispace-fan-setup.sh` does this for the two
@@ -124,10 +155,25 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.1/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.2/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
+- **Before concluding a tool has no non-interactive option, check its own
+  `--help`/docs rather than assume from memory.** Looked for a pacman
+  flag to resolve an automatic package-conflict prompt non-interactively
+  in one transaction (no `--ask` or equivalent exists in this pacman
+  version - confirmed via `pacman -U --help`, not guessed) before settling
+  on remove-then-install plus a tested rollback as the honest alternative.
+- **When a true single-transaction swap isn't available, add a real
+  rollback instead of just claiming the remove-then-install order is
+  fine.** `install.sh`'s ryzenadj swap captures the old package's cached
+  file path before removing it and restores from pacman's cache if the
+  new install fails. Be honest when a rollback genuinely isn't practical
+  for a given step (the ryzen_smu dkms swap gets a clear actionable error
+  instead, since "rolling back" there would mean rebuilding the whole old
+  package after its dkms entry is already gone) rather than overclaiming
+  a safety net that doesn't really exist.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`
