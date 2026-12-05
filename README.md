@@ -177,6 +177,47 @@ this chip. Matches the earlier finding that this platform's firmware (same layer
 blocks a custom BIOS/AGESA) locks out voltage control entirely - not a Linux gap, not
 a `ryzenadj` version issue, not fixable from the OS side.
 
+### Every other `ryzenadj` flag, checked
+
+Same question for the rest of `ryzenadj`'s surface: anything else usable beyond what
+`profiles.json` already sets (stapm/fast/slow-limit, tctl-temp)? Swept every remaining
+flag against the live SMU:
+
+| Flag | Result |
+|---|---|
+| `--max/min-socclk-frequency`, `--max/min-vcn`, `--max/min-lclk`, `--max/min-gfxclk`, `--max/min-fclk-frequency`, `--vrmgfx-current`, `--psi0-current`, `--psi0soc-current` | rejected - "not supported on this family" |
+| `--apu-skin-temp` | accepted, but makes no measurable difference under real load (see Benchmarks) |
+| `--skin-temp-limit` | accepted - same STT subsystem as `apu-skin-temp` above, so presumed equally inert; not re-tested since the mechanism it would act through is already shown not to bind before Tctl does |
+| `--prochot-deassertion-ramp` | accepted - tested below |
+
+`--min-gfxclk`/`--min-fclk-frequency` were worth trying specifically: the GPU idles at
+the bottom of its DPM table (800MHz core / 1200MHz fclk / 800MHz mclk, all out of
+higher available states - `cat /sys/class/drm/card*/device/pp_dpm_{sclk,fclk,mclk}`),
+and pinning a floor is a known fix for DVFS ramp-up stutter on other Ryzen APU
+handhelds. Rejected outright here, so that fix doesn't apply to this chip.
+
+**`--prochot-deassertion-ramp`** (controls how power ramps back up after a
+PROCHOT/thermal-throttle event clears - directly relevant, since Max's stress test
+shows exactly that cycle: Tctl hits 90C, crashes to a power floor, climbs back) is
+accepted by the SMU, so it got an actual before/after test: two matched `stress-ng
+--cpu 16` runs from the same ~32-38C starting temp, sampled every 5s, at
+`--prochot-deassertion-ramp=0` vs `=60` (its described direction is "higher = tighter
+limits after prochot" - note there's no readback for this field and no known stock
+value, so this is an A/B between two explicit values, not stock-vs-modified).
+
+| | ramp=0 | ramp=60 |
+|---|---|---|
+| Time near 90C before crashing | ~25s | ~30s |
+| Floor duration at ~20W | ~26s | ~26s |
+| Recovery from floor to ~50W+ | ~15s | ~10s |
+
+No consistent difference - if anything ramp=60 recovered slightly *faster*, the
+opposite of its documented direction, which points to run-to-run thermal noise rather
+than a real effect at these values. Same pattern as `apu-skin-temp`: accepted by the
+SMU, but doesn't change measured behavior. Not added to any profile on the strength of
+an unproven lever - full stop, this chip's `ryzenadj` surface is just stapm/fast/slow/tctl
+(+ VRM current limits) and nothing else, matching the undervolt lockout above.
+
 ## Display refresh rate
 
 Each profile button is labelled with the refresh rate it switches the screen to
