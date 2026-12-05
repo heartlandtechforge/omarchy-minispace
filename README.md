@@ -31,7 +31,7 @@ relevant hardware functions, and this plugin's Linux equivalent:
 
 ## Profiles
 
-Stock Minisforum Space only ever gives you 3 fixed presets. This plugin ships 6, each
+Stock Minisforum Space only ever gives you 3 fixed presets. This plugin ships 7, each
 pairing a TDP target with a display refresh rate - mirroring what the stock firmware
 itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop it to
 60Hz to save battery):
@@ -43,7 +43,16 @@ itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop i
 | Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz | 2 (Balanced) |
 | Performance | 28W | 165Hz | 3 (Max) |
 | Boost | 35W | 165Hz | 3 (Max) |
+| Gaming | 35W | 60Hz | 3 (Max) |
 | Max | 45W | 165Hz | 3 (Max) |
+
+**Gaming** is Boost's identical TDP/fan curve, just pinned to 60Hz instead of 165Hz.
+165Hz isn't an integer multiple of 60fps, so a game frame-locked at 60fps run on a
+165Hz panel gets uneven frame pacing (judder) - vsync only looks clean when the panel's
+refresh rate is the frame rate or a whole multiple of it (60/120/180Hz, not 165Hz). For
+any game that caps at 60fps, this gets full gaming-tier power without that judder.
+Tested live: switches cleanly, `PPT LIMIT FAST`/`SLOW` land on Boost's exact 42W/35W
+(unclamped, same as Boost), display confirmed at 59.96Hz via `hyprctl`.
 
 For reference, the stock app's own V3 table (`productConfigMap` for board `HPPAC`/`V3` in
 its renderer bundle) is: Power saving 15W / 60Hz / 2800 rpm, Balance 22W plugged in or

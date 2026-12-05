@@ -4,5 +4,6 @@
   { "key": "balanced", "label": "Balanced", "wattsSlow": 18, "wattsStapm": 20, "wattsFast": 22, "maxHz": 60, "ecMode": 2 },
   { "key": "performance", "label": "Performance", "watts": 28, "maxHz": 165, "ecMode": 3 },
   { "key": "boost", "label": "Boost", "watts": 35, "maxHz": 165, "ecMode": 3 },
+  { "key": "gaming60", "label": "Gaming", "watts": 35, "maxHz": 60, "ecMode": 3 },
   { "key": "max", "label": "Max", "watts": 45, "maxHz": 165, "ecMode": 3 }
 ]
