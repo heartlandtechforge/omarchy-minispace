@@ -42,17 +42,22 @@ itself does (Performance mode bumps the V3's screen to 165Hz; lower modes drop i
 | Quiet | 15W | 60Hz | 1 (Quiet) |
 | Balanced | 18-22W (slow/stapm/fast spread, not a flat number) | 60Hz | 2 (Balanced) |
 | Performance | 28W | 165Hz | 3 (Max) |
-| Boost | 35W | 165Hz | 3 (Max) |
-| Gaming | 35W | 60Hz | 3 (Max) |
+| Gaming (`boost`) | 35W | 165Hz | 3 (Max) |
+| Gaming (`gaming60`) | 35W | 60Hz | 3 (Max) |
 | Max | 45W | 165Hz | 3 (Max) |
 
-**Gaming** is Boost's identical TDP/fan curve, just pinned to 60Hz instead of 165Hz.
-165Hz isn't an integer multiple of 60fps, so a game frame-locked at 60fps run on a
-165Hz panel gets uneven frame pacing (judder) - vsync only looks clean when the panel's
-refresh rate is the frame rate or a whole multiple of it (60/120/180Hz, not 165Hz). For
-any game that caps at 60fps, this gets full gaming-tier power without that judder.
-Tested live: switches cleanly, `PPT LIMIT FAST`/`SLOW` land on Boost's exact 42W/35W
-(unclamped, same as Boost), display confirmed at 59.96Hz via `hyprctl`.
+The two **Gaming** profiles are the same 35W TDP/fan curve (what used to be the single
+profile labelled "Boost" - the `key` is still `boost`, only the panel label changed),
+split by refresh rate rather than wattage. 165Hz isn't an integer multiple of 60fps, so
+a game frame-locked at 60fps run on a 165Hz panel gets uneven frame pacing (judder) -
+vsync only looks clean when the panel's refresh rate is the frame rate or a whole
+multiple of it (60/120/180Hz, not 165Hz). Pick whichever Hz matches what the game
+you're playing actually targets; both give identical TDP, so there's no power-tradeoff
+in the choice. The panel distinguishes them by its own auto-appended Hz suffix
+("Gaming · 60Hz" / "Gaming · 165Hz"), not by the label text, so don't put "60Hz"/"165Hz"
+in a profile's `label` field yourself - it'd be shown twice.
+Tested live: switches cleanly, `PPT LIMIT FAST`/`SLOW` land on the same exact 42W/35W
+for both (unclamped), display confirmed at 59.96Hz for `gaming60` via `hyprctl`.
 
 For reference, the stock app's own V3 table (`productConfigMap` for board `HPPAC`/`V3` in
 its renderer bundle) is: Power saving 15W / 60Hz / 2800 rpm, Balance 22W plugged in or
@@ -69,7 +74,9 @@ go past that into community `ryzenadj` territory. For context: the GPD Win Max 2
 ### Benchmarks (Minisforum V3, plugged in)
 
 60s of all-core SHA-256 (`openssl speed -multi 16`) per profile, each started below 50C
-with the EC fan on Max:
+with the EC fan on Max. "Boost" below is what's now labelled "Gaming · 165Hz" in the
+panel (same profile, `key: boost`, renamed when the 60Hz-matched Gaming profile was
+added - same TDP/fan curve, so these numbers still apply to both):
 
 | Profile | vs Performance | Avg power | Max temp | Max fan |
 |---|---|---|---|---|
