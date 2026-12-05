@@ -12,12 +12,40 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB=/usr/local/lib/minispace
 UNIT=/etc/systemd/system/minispace-fand.service
 
+# Pinned SHA256 of the exact two files this script installs as root,
+# refreshed each time they change (see the repo's release notes for the
+# commit they were last computed against). A marketplace security
+# reviewer flagged installing privileged files straight from whatever's
+# in the checkout at the moment with no check that it's what was
+# actually reviewed (omacom/omarchy-plugin-marketplace#16994) - a
+# routine `git pull` landing mid-update, a local edit, or a partially
+# written checkout could all put different bytes on disk than what this
+# script was written to install. Verified fresh, before any privileged
+# action, rather than trusted.
+EXPECTED_FAND_SHA256="5d5f0a45b732a2f699c0edbf18e63110976f7b674c8e3f86569fca9c30fb38f4"
+EXPECTED_SERVICE_SHA256="dbb40a0c013fdd497f13e547f6b367d19280c201319db0ca558cfbf71f874dc5"
+
+verify_sha256() {  # verify_sha256 <file> <expected-hash>
+  local file="$1" expected="$2" actual
+  actual="$(sha256sum "$file" | awk '{print $1}')"
+  if [ "$actual" != "$expected" ]; then
+    echo "error: $file does not match its pinned checksum - refusing to install it as root." >&2
+    echo "  expected: $expected" >&2
+    echo "  actual:   $actual" >&2
+    echo "  This usually means the plugin changed since this script's checksums were last" >&2
+    echo "  refreshed - update the plugin (omarchy plugin update) and try again." >&2
+    exit 1
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 
 case "${1:-}" in
   install)
     owner="${SUDO_USER:-}"
     [ -n "$owner" ] && [ "$owner" != "root" ] || { echo "run via sudo from your own account" >&2; exit 1; }
+    verify_sha256 "$HERE/minispace-fand.py" "$EXPECTED_FAND_SHA256"
+    verify_sha256 "$HERE/minispace-fand.service" "$EXPECTED_SERVICE_SHA256"
     install -d -m 0755 -o root -g root /etc/minispace
     printf 'uid=%s\n' "$(id -u "$owner")" > /etc/minispace/fand.conf
     chmod 0644 /etc/minispace/fand.conf

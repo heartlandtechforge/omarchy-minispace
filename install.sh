@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# One-command installer for MiniSpace. Run from a terminal (not piped through
-# anything that can't show you its sudo/AUR prompts):
+# One-command installer for MiniSpace. Download, read it, then run it - not
+# piped straight into bash, and not from the mutable `main` branch, so what
+# you read is what actually runs:
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/main/install.sh)
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.0/install.sh -o /tmp/minispace-install.sh
+#   less /tmp/minispace-install.sh
+#   bash /tmp/minispace-install.sh
+#
+# Use the latest release tag, not necessarily v0.9.0 - check
+# https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
 # ryzenadj needs, registers them to load at boot, then adds the plugin via
@@ -26,23 +32,115 @@ for h in yay paru; do
 done
 [ -n "$AUR_HELPER" ] || die "no AUR helper found (yay or paru). Install one first: https://github.com/Jguer/yay#installation"
 
-say "Installing ryzenadj and ryzen_smu (AUR, via $AUR_HELPER)"
-# ryzen_smu-dkms-git specifically: it's the fork ryzenadj's own compatibility
-# check expects (drv_version format). The maintained-but-differently-versioned
-# ryzen_smu_vermeer_phoenix-git fork builds fine but ryzenadj silently
-# rejects it and falls back to /dev/mem, which modern kernels
-# (CONFIG_STRICT_DEVMEM=y / CONFIG_IO_STRICT_DEVMEM=y, true on Omarchy) block
-# outright - without this exact package, ryzenadj can set TDP limits but
-# never verify them, and the panel can't show real wattage at all.
-"$AUR_HELPER" -S --needed --noconfirm ryzenadj-git ryzen_smu-dkms-git
+say "Installing ryzenadj (AUR, via $AUR_HELPER)"
+# The stable, versioned package - built from a checksummed upstream
+# release tarball (v0.19.0), not the "-git" variant that tracks whatever
+# commit happened to be at HEAD when it last built. Pinned per a
+# marketplace security reviewer's finding on the unpinned "-git" build
+# (omacom/omarchy-plugin-marketplace#16994). ryzenadj-git conflicts with
+# the stable package (same binary, different versioning scheme) and
+# yay's conflict prompt isn't fully covered by --noconfirm, so remove it
+# first rather than let the transaction fail on an unanswered prompt.
+# `pacman -Qi` resolves through virtual "provides" (the stable ryzenadj
+# package itself provides "ryzenadj-git", so once it's installed -Qi on
+# the old name finds the NEW package and reports success) - use `-Qq`
+# and an exact-line match instead, or a stale "-git" install looks
+# already gone on a re-run when it never was, or (as happened once while
+# testing this) a plain remove targets a name that was never literally
+# installed and fails with "target not found".
+if pacman -Qq | grep -qx ryzenadj-git; then
+  sudo pacman -R --noconfirm ryzenadj-git
+fi
+"$AUR_HELPER" -S --needed --noconfirm ryzenadj
+
+say "Removing any previous ryzen_smu AUR package"
+# There's no stable, versioned ryzen_smu AUR package, only "-git"
+# variants that always track upstream HEAD at build time - exactly the
+# same unpinned-kernel-module finding. Built from one pinned commit
+# instead, below, bypassing AUR for this one package entirely - which
+# also retires the "two incompatible forks" trap this script used to
+# have to explain (see README git history if curious).
+for pkg in ryzen_smu-dkms-git ryzen_smu_vermeer_phoenix-git; do
+  pacman -Qq | grep -qx "$pkg" || continue
+  say "Removing $pkg"
+  sudo pacman -R --noconfirm "$pkg" "${pkg}-debug" 2>/dev/null \
+    || sudo pacman -R --noconfirm "$pkg"
+done
+
+say "Building ryzen_smu from a pinned upstream commit"
+# amkillam/ryzen_smu at one specific, full-length commit SHA - confirmed
+# compatible with ryzenadj's own version check on real V3 hardware (see
+# README "Why ryzen_smu is a real dependency"). Pinning by full SHA is
+# itself the integrity check: git's content-addressing means this exact
+# string can only ever resolve to this exact source tree, unlike a
+# branch name or a short hash.
+#
+# dkms.conf below is NOT the one the upstream repo ships (its MAKE= line
+# uses a TARGET=/path-autodetection form that isn't what's actually
+# confirmed working here) - it matches the dkms.conf a since-replaced
+# AUR package used, which this exact machine already has running.
+RYZEN_SMU_REPO="https://github.com/amkillam/ryzen_smu.git"
+RYZEN_SMU_COMMIT="d2983668300dd2a598e5a7dc40e71ce0678cc270"
+RYZEN_SMU_VER="d298366"
+
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
+git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
+actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
+[ "$actual_commit" = "$RYZEN_SMU_COMMIT" ] \
+  || die "ryzen_smu checkout landed on $actual_commit, not the pinned $RYZEN_SMU_COMMIT - refusing to build it"
+
+src_dir="/usr/src/ryzen_smu-$RYZEN_SMU_VER"
+sudo rm -rf "$src_dir"
+sudo install -d -m 0755 "$src_dir"
+sudo cp "$work_dir/ryzen_smu"/LICENSE "$work_dir/ryzen_smu"/Makefile \
+  "$work_dir/ryzen_smu"/drv.c "$work_dir/ryzen_smu"/smu.c "$work_dir/ryzen_smu"/smu.h \
+  "$src_dir/"
+cat <<DKMSCONF | sudo tee "$src_dir/dkms.conf" >/dev/null
+PACKAGE_NAME="ryzen_smu"
+PACKAGE_VERSION="$RYZEN_SMU_VER"
+MAKE[0]="make -C \$kernel_source_dir M=\$dkms_tree/\$PACKAGE_NAME/\$PACKAGE_VERSION/build modules"
+BUILT_MODULE_NAME[0]="ryzen_smu"
+DEST_MODULE_LOCATION[0]="/kernel/drivers/ryzen_smu"
+AUTOINSTALL="yes"
+DKMSCONF
+
+if dkms status "ryzen_smu/$RYZEN_SMU_VER" 2>/dev/null | grep -q .; then
+  sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" --all 2>/dev/null || true
+fi
+sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
+sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
+  || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
+sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"
 
 say "Loading kernel modules (msr, ryzen_smu) and registering them at boot"
 sudo modprobe msr
+# Force a fresh load rather than trust modprobe to no-op correctly: if an
+# older build of ryzen_smu was already loaded in memory (e.g. re-running
+# this script after replacing the AUR package above), a plain `modprobe`
+# on an already-loaded module is a no-op and would silently leave the old
+# one running instead of the one just built.
+sudo modprobe -r ryzen_smu 2>/dev/null || true
 sudo modprobe ryzen_smu
 printf 'msr\n' | sudo tee /etc/modules-load.d/minispace-msr.conf >/dev/null
 printf 'ryzen_smu\n' | sudo tee /etc/modules-load.d/minispace-ryzen_smu.conf >/dev/null
 
-if sudo ryzenadj -i 2>&1 | grep -q "detected compatible ryzen_smu kernel module"; then
+# A fresh module load's sysfs attributes have occasionally not been fully
+# readable the instant modprobe returns - this predates the pinning work
+# (the original script already carried the rmmod/modprobe retry hint
+# below) and was measured, while testing this script, to sometimes take
+# longer than a couple of seconds to settle. Retry for up to ~12s rather
+# than report a false warning for a timing hiccup.
+compat_ok=0
+for attempt in 1 2 3 4 5 6; do
+  if sudo ryzenadj -i 2>&1 | grep -q "detected compatible ryzen_smu kernel module"; then
+    compat_ok=1
+    break
+  fi
+  sleep 2
+done
+if [ "$compat_ok" -eq 1 ]; then
   echo "ryzenadj <-> ryzen_smu: OK"
 else
   echo "warning: ryzenadj did not report the ryzen_smu module as compatible." >&2
@@ -51,7 +149,7 @@ else
 fi
 
 say "Adding the plugin"
-omarchy plugin add "$REPO_URL" --enable
+omarchy plugin add "$REPO_URL" --enable --yes
 
 cat <<'EOF'
 

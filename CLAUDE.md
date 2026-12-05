@@ -17,12 +17,32 @@ this file is context, not a substitute for checking current state.
   `review-required` (expected - pkexec, AUR installs, service file). A human
   reviewer (`HANCORE-linux`) found real issues against commit `b19504c`;
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
-  `775311d` and a reply posted to the issue. **Still open, not yet fixed**:
-  pinning `fan/minispace-fan-setup.sh`'s installed files and `install.sh`'s
-  AUR packages/branch to verified release artifacts instead of the mutable
-  checkout/`main`/`-git` packages - a real distribution-model change, left
-  for deliberate discussion rather than folded into the quick fixes. Check
-  the issue for new comments/labels before assuming this status is current.
+  `775311d`. The remaining finding - pinning `install.sh`'s AUR/kernel-module
+  install and `fan/minispace-fan-setup.sh`'s privileged file install to
+  verified artifacts instead of mutable `-git` packages/the live checkout -
+  is now also fixed (version 0.9.0, tag `v0.9.0`): `install.sh` installs the
+  stable `ryzenadj` AUR package (not `-git`) and builds `ryzen_smu` from one
+  pinned, SHA-verified upstream commit via DKMS, bypassing AUR for it
+  entirely; `fan/minispace-fan-setup.sh` verifies both files it installs as
+  root against an embedded SHA256 before touching anything privileged; both
+  README's documented install one-liner and `install.sh`'s own header now
+  point at a tagged release URL instead of the mutable `main` branch. Not
+  yet reported back to the issue - check it for new comments/labels before
+  assuming this status is current, and decide whether another summary
+  comment is warranted once this lands.
+  - One loose end found live-testing this on the real V3: right after the
+    DKMS rebuild, `ryzenadj -i`'s compatibility check sometimes doesn't
+    report success for several seconds (fixed with a ~12s retry loop in
+    `install.sh`), and twice it didn't recover within that window during a
+    full scripted run, yet recovered instantly every time it was tested in
+    isolation (fresh reload, or the exact dkms-rebuild sequence replayed by
+    itself). Given this environment's independently-confirmed, unrelated
+    `pkexec`/`sudo` flakiness (reproduced the same session with bare
+    `pkexec echo` timing out repeatedly), this looks like the same
+    pre-existing intermittency rather than a real bug in the pinning logic -
+    but it wasn't nailed down with full certainty, so if a `ryzen_smu`
+    "not compatible" report ever comes in from a real install, look here
+    first rather than assume it's new.
 - **Two features are implemented but never run on real hardware**, and both
   say so loudly at runtime and in the README (Known gaps):
   - Intel/RAPL TDP backend (`minispace-mode.sh`, `cpu_vendor`/`intel` branch) -
@@ -70,6 +90,23 @@ this file is context, not a substitute for checking current state.
   once already: a private claude.ai guide link was briefly added to the
   public README before being replaced with inline instructions. Check an
   artifact's share state before linking it anywhere public.
+- **Pin to a full git commit SHA, not a branch or AUR `-git` package, when
+  something has to be built from a mutable upstream with no stable release.**
+  `install.sh`'s `ryzen_smu` build does this - a full 40-char SHA can only
+  ever resolve to one exact tree, which a branch name or tag can't promise.
+  Verify the checkout actually landed on the pinned SHA before building.
+- **Verify an embedded checksum before any privileged install action**, when
+  a root-run script installs files from its own working-copy checkout rather
+  than a signed release. `fan/minispace-fan-setup.sh` does this for the two
+  files it copies to `/usr/local/lib` and `/etc/systemd/system` - refuses
+  before `install -o root` if the live checkout doesn't match the pinned
+  SHA256. Re-compute and update the pinned hash whenever those files change.
+- **Document the one-liner install URL against a release tag, not `main`.**
+  Both `install.sh`'s header comment and README's install command point at
+  a tagged release path (`.../v0.9.0/install.sh`) so what a user reads in
+  `less` before running is guaranteed to be what actually runs - `main` can
+  move between the read and the run. Bump the tag in both places whenever a
+  new release is cut.
 
 ## Where things live
 
