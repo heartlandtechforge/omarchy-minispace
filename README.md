@@ -453,6 +453,18 @@ plugin. Uninstall them yourself (`yay -R ryzenadj-git ryzen_smu-dkms-git` /
   refuses rather than guesses. If you own a V3SE and want to help extend this, the log
   (`journalctl -u minispace-fand`) now says so explicitly instead of a generic
   "unsupported board".
+- **Untested on an actual V3SE, full stop.** Everything in Portability about the
+  dashboard, TDP profiles, and refresh-rate fallback working on non-V3 hardware is
+  reasoned from reading the code and the V3SE's known specs, not from running it on
+  one - nobody has actually booted this plugin on a real V3SE yet. If you own one and
+  are willing to try it - ideally by booting Omarchy's installer in its live/test mode
+  (press Space at the welcome screen) rather than on your main install, which runs the
+  full desktop without writing to any disk at all - please
+  [open an issue](https://github.com/heartlandtechforge/omarchy-minispace/issues/new)
+  with what worked and what didn't, plus the output of
+  `cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name`. That's the one
+  thing blocking real V3SE support (fan control especially) - once there's real data
+  instead of a guess, a fix gets made.
 - **TDP wattages**: Performance (28W) and Quiet (15W) match the stock V3 table; Balanced's
   18-22W spread brackets stock's 18W (battery) / 22W (plugged in). Tune them (or
   add/remove profiles) via `~/.config/minispace/profiles.json`.
