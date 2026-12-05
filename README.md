@@ -373,6 +373,32 @@ version string and falls back to the blocked `/dev/mem` path anyway - same silen
 failure as having no driver at all). If `sudo ryzenadj -i` doesn't print "detected
 compatible ryzen_smu kernel module" as its first line, you have the wrong one.
 
+### Remove
+
+```
+omarchy plugin remove heartlandtechforge.minispace
+```
+
+That removes the plugin itself; it doesn't touch what it installed outside the plugin
+folder. If you ran the optional fan service (step 5 above), remove it *first* - it's a
+root systemd service, not something `omarchy plugin remove` knows about, so do this
+before removing the plugin folder out from under it:
+
+```
+cd ~/.config/omarchy/plugins/heartlandtechforge.minispace
+sudo ./fan/minispace-fan-setup.sh uninstall
+```
+
+This stops and disables `minispace-fand.service`, and removes
+`/usr/local/lib/minispace`, `/etc/minispace`, and the `ec_sys` module-load config it
+added.
+
+The AUR packages (`ryzenadj-git`, `ryzen_smu-dkms-git`) and official-repo packages
+(`jq`, `brightnessctl`) installed by `install.sh` are left in place - they're general
+system packages, not plugin files, and removing them isn't part of removing the
+plugin. Uninstall them yourself (`yay -R ryzenadj-git ryzen_smu-dkms-git` /
+`sudo pacman -R jq brightnessctl`) if you want them gone too.
+
 ## Known gaps / things to check on real hardware
 
 - **Fan on other Minisforum models**: `minispace-fand` is V3-only. Other boards fall back
