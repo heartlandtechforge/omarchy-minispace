@@ -368,16 +368,16 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
 
 ## Install
 
-One command, installs every dependency and adds the plugin:
+`install.sh` installs every dependency and adds the plugin in one pass - official-repo
+packages, two built-from-source AUR packages (needs `yay` or `paru` already installed),
+kernel module load + persistence across reboots. Safe to re-run. Read it before running
+it, same as you would for any script that uses `sudo`:
 
 ```
-bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/main/install.sh)
+curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/main/install.sh -o /tmp/minispace-install.sh
+less /tmp/minispace-install.sh   # read it
+bash /tmp/minispace-install.sh
 ```
-
-Run it from a real terminal, not piped through anything that hides its sudo/AUR
-prompts - it installs official-repo packages, builds two AUR packages (needs `yay` or
-`paru` already installed), loads kernel modules, and registers them to load at boot.
-Safe to re-run.
 
 Or by hand:
 
