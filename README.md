@@ -43,13 +43,23 @@ comparison, not "is it a Minisforum."
 - **Stats dashboard** (CPU/GPU/SSD/Wi-Fi/battery temps, mem, disk, brightness): reads
   generic `/proc`/`/sys`/hwmon. Nothing V3-specific, nothing AMD-specific either -
   works on an Intel mini PC too.
-- **TDP profiles** (`minispace-mode.sh` + `ryzenadj`): standard AMD SMU registers
-  (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all - e.g. the
-  Minisforum UM790 Pro's Ryzen 9 7940HS ("Phoenix") is one of `ryzenadj`'s
+- **TDP profiles** (`minispace-mode.sh`): on AMD, standard SMU registers via
+  `ryzenadj` (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all - e.g.
+  the Minisforum UM790 Pro's Ryzen 9 7940HS ("Phoenix") is one of `ryzenadj`'s
   better-supported chips, arguably more so than the V3's own 8840U. The wattage
   numbers in `profiles.json` are tuned to the 8840U's envelope - edit
   `~/.config/minispace/profiles.json` (the existing user-override path) for a
-  different chip's TDP range; no code change needed.
+  different chip's TDP range; no code change needed. On Intel, the same profiles
+  instead drive RAPL's PL1/PL2 power budget through the standard `intel-rapl`
+  powercap sysfs interface (stapm &rarr; PL1, fast &rarr; PL2 - Intel's 2-tier model
+  has no third "slow" tier, and there's no generic writable thermal-floor equivalent
+  to `tctl-temp`, so neither is used there) - mainlined, no out-of-tree driver needed,
+  unlike `ryzen_smu`. **Unverified on real Intel hardware** - reasoned from the
+  standard kernel interface and dry-run tested against a faked powercap tree, never
+  run on an actual Intel machine. CPU vendor is auto-detected from `/proc/cpuinfo`; if
+  you try this on Intel, it prints a note on every switch as a reminder this path is
+  unverified, and would appreciate [a report](https://github.com/heartlandtechforge/omarchy-minispace/issues/new)
+  either way.
 - **Refresh-rate switching**: `minispace-refresh.sh` only applies a custom modeline
   when the connected panel matches a `displays.json` entry (currently just the V3's
   exact panel, matched by its EDID string). Anywhere else, it already falls back to
@@ -482,6 +492,15 @@ plugin. Uninstall them yourself (`yay -R ryzenadj-git ryzen_smu-dkms-git` /
   `cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name`. That's the one
   thing blocking real V3SE support (fan control especially) - once there's real data
   instead of a guess, a fix gets made.
+- **Untested on an actual Intel machine, full stop.** The Intel/RAPL TDP-profile path
+  (see Portability) is built from the standard `intel-rapl` powercap interface and
+  dry-run tested by faking that sysfs tree, not from running it on a real chip - it
+  may well have a wrong assumption in it somewhere (a locked RAPL domain, a platform
+  that exposes it differently, PL2 behaving oddly on a given firmware). It prints an
+  "unverified" note on every switch on Intel as a reminder. If you try it, please
+  [open an issue](https://github.com/heartlandtechforge/omarchy-minispace/issues/new)
+  with what happened either way - this is exactly the kind of thing that's cheap to
+  get wrong on hardware nobody's tested it on.
 - **TDP wattages**: Performance (28W) and Quiet (15W) match the stock V3 table; Balanced's
   18-22W spread brackets stock's 18W (battery) / 22W (plugged in). Tune them (or
   add/remove profiles) via `~/.config/minispace/profiles.json`.

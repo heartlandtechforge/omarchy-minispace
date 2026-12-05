@@ -36,6 +36,29 @@ require_jq() {
   command -v jq >/dev/null 2>&1 || { echo "error: jq not found (pacman -S jq)" >&2; exit 1; }
 }
 
+# AMD's SMU (ryzenadj) and Intel's RAPL (powercap sysfs) are both read here
+# as "cpu_vendor", not "is this Minisforum" - the plugin itself has never
+# been Minisforum-specific at the TDP layer, see README Portability.
+cpu_vendor() {
+  case "$(awk -F: '/^vendor_id/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' /proc/cpuinfo 2>/dev/null)" in
+    GenuineIntel) echo intel ;;
+    AuthenticAMD) echo amd ;;
+    *) echo unknown ;;
+  esac
+}
+
+# Top-level package-domain RAPL zones (constraint_0 = PL1, constraint_1 =
+# PL2). Deliberately skips core/uncore/dram sub-zones (intel-rapl:N:M) -
+# the package-level budget is the actual analog to AMD's chip-wide STAPM.
+intel_rapl_zones() {
+  for z in /sys/class/powercap/intel-rapl/intel-rapl:*/; do
+    [ -f "${z}name" ] || continue
+    case "$(cat "${z}name" 2>/dev/null)" in
+      package-*) echo "$z" ;;
+    esac
+  done
+}
+
 cmd="${1:-}"
 case "$cmd" in
   get)
@@ -98,43 +121,10 @@ case "$cmd" in
       fi
     fi
 
-    ryzenadj_bin="$(command -v ryzenadj || true)"
-    if [ -z "$ryzenadj_bin" ]; then
-      echo "error: ryzenadj not found in PATH. Install it first (AUR: ryzenadj-git) - see README." >&2
-      exit 1
-    fi
-
-    # One pkexec call for the TDP write, the EPP write, and a verification
-    # read, so switching profiles prompts for authentication at most once
-    # rather than per-file (or per-check). `rc` captures the TDP/EPP chain's
-    # own exit status before the verification read runs, so a read-only
-    # `ryzenadj -i` failure (e.g. ryzen_smu not loaded) never masks it as a
-    # set failure, and never lets a successful verify mask a real one.
-    priv_cmd="'$ryzenadj_bin' --stapm-limit=$stapm --fast-limit=$fast --slow-limit=$slow --tctl-temp=$tctl"
-    priv_cmd="$priv_cmd && for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
-    priv_cmd="$priv_cmd; rc=\$?; '$ryzenadj_bin' -i; exit \$rc"
-
-    if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
-      echo "error: profile switch failed - see /tmp/minispace.err" >&2
-      echo "  common causes: msr kernel module not loaded (modprobe msr)," >&2
-      echo "  no polkit agent running, or ryzenadj unsupported on this chip." >&2
-      exit 1
-    fi
-
-    # Verify the write actually landed, rather than trusting pkexec's exit
-    # code alone. Only fast-limit/slow-limit/tctl-temp are checked: they're
-    # static setpoints and should match what we asked for (within rounding).
-    # stapm-limit is deliberately skipped - it's AMD's STAPM model, a live
-    # register that drifts over time on its own even with nothing changed
-    # (confirmed 2026-12-05: idle reads 2s apart varied 28-34W), so comparing
-    # it to the requested value would flag constant false positives.
-    get_limit() {  # get_limit <label-pattern>
-      awk -F'|' -v pat="$1" '$2 ~ pat { v=$3; gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }' /tmp/minispace.out
-    }
     check_limit() {  # check_limit <label> <actual> <requested-watts> <tolerance-watts>
       local label="$1" actual="$2" requested="$3" tol="$4"
       if [ -z "$actual" ]; then
-        echo "note: could not verify $label (no readback - is ryzen_smu loaded? see README)" >&2
+        echo "note: could not verify $label (no readback)" >&2
         return
       fi
       awk -v a="$actual" -v r="$requested" -v t="$tol" -v l="$label" '
@@ -146,9 +136,103 @@ case "$cmd" in
           }
         }' >&2
     }
-    check_limit "fast-limit" "$(get_limit "PPT LIMIT FAST")" "$(awk -v f="$fast" 'BEGIN { print f / 1000 }')" 0.5
-    check_limit "slow-limit" "$(get_limit "PPT LIMIT SLOW")" "$(awk -v s="$slow" 'BEGIN { print s / 1000 }')" 0.5
-    check_limit "tctl-temp"  "$(get_limit "THM LIMIT CORE")" "$tctl" 0.5
+
+    vendor="$(cpu_vendor)"
+    case "$vendor" in
+      amd)
+        ryzenadj_bin="$(command -v ryzenadj || true)"
+        if [ -z "$ryzenadj_bin" ]; then
+          echo "error: ryzenadj not found in PATH. Install it first (AUR: ryzenadj-git) - see README." >&2
+          exit 1
+        fi
+
+        # One pkexec call for the TDP write, the EPP write, and a
+        # verification read, so switching profiles prompts for
+        # authentication at most once rather than per-file (or per-check).
+        # `rc` captures the TDP/EPP chain's own exit status before the
+        # verification read runs, so a read-only `ryzenadj -i` failure
+        # (e.g. ryzen_smu not loaded) never masks it as a set failure, and
+        # never lets a successful verify mask a real one.
+        priv_cmd="'$ryzenadj_bin' --stapm-limit=$stapm --fast-limit=$fast --slow-limit=$slow --tctl-temp=$tctl"
+        priv_cmd="$priv_cmd && for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
+        priv_cmd="$priv_cmd; rc=\$?; '$ryzenadj_bin' -i; exit \$rc"
+
+        if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
+          echo "error: profile switch failed - see /tmp/minispace.err" >&2
+          echo "  common causes: msr kernel module not loaded (modprobe msr)," >&2
+          echo "  no polkit agent running, or ryzenadj unsupported on this chip." >&2
+          exit 1
+        fi
+
+        # Only fast-limit/slow-limit/tctl-temp are checked: they're static
+        # setpoints and should match what was asked for (within rounding).
+        # stapm-limit is deliberately skipped - it's AMD's STAPM model, a
+        # live register that drifts on its own even with nothing changed
+        # (confirmed 2026-12-05: idle reads 2s apart varied 28-34W), so
+        # comparing it to the requested value would be a constant false
+        # positive.
+        get_limit() {  # get_limit <label-pattern>
+          awk -F'|' -v pat="$1" '$2 ~ pat { v=$3; gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }' /tmp/minispace.out
+        }
+        check_limit "fast-limit" "$(get_limit "PPT LIMIT FAST")" "$(awk -v f="$fast" 'BEGIN { print f / 1000 }')" 0.5
+        check_limit "slow-limit" "$(get_limit "PPT LIMIT SLOW")" "$(awk -v s="$slow" 'BEGIN { print s / 1000 }')" 0.5
+        check_limit "tctl-temp"  "$(get_limit "THM LIMIT CORE")" "$tctl" 0.5
+        ;;
+
+      intel)
+        # RAPL via the standard powercap sysfs interface - Intel's analog
+        # to AMD's STAPM/PPT, and mainlined (no out-of-tree driver, unlike
+        # ryzen_smu). PL1 (constraint_0, sustained) <- stapm, PL2
+        # (constraint_1, short-term boost) <- fast. Intel's 2-tier model
+        # has no analog to AMD's third "slow" tier, so that value and
+        # tctl-temp (no generic writable thermal-floor equivalent found)
+        # are unused here - see README Portability.
+        #
+        # UNVERIFIED: written and reasoned from the standard kernel
+        # interface, never run on real Intel hardware. If you're reading
+        # this because it just ran on yours, please open an issue with
+        # whether it actually worked - see README Known gaps.
+        echo "note: Intel RAPL power-limit path is unverified on real hardware - please report results, see README" >&2
+
+        mapfile -t zones < <(intel_rapl_zones)
+        if [ "${#zones[@]}" -eq 0 ]; then
+          echo "error: no RAPL package zone found under /sys/class/powercap/intel-rapl - this platform may not expose it, or the intel_rapl_common module isn't loaded (modprobe intel_rapl_common)" >&2
+          exit 1
+        fi
+
+        pl1_uw=$((stapm * 1000))
+        pl2_uw=$((fast * 1000))
+        priv_cmd=""
+        for z in "${zones[@]}"; do
+          priv_cmd="$priv_cmd echo $pl1_uw > '${z}constraint_0_power_limit_uw' 2>/dev/null || true;"
+          priv_cmd="$priv_cmd echo $pl2_uw > '${z}constraint_1_power_limit_uw' 2>/dev/null || true;"
+        done
+        priv_cmd="$priv_cmd for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
+
+        if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
+          echo "error: profile switch failed - see /tmp/minispace.err" >&2
+          echo "  common causes: no polkit agent running, RAPL limits locked by firmware," >&2
+          echo "  or this platform doesn't expose /sys/class/powercap/intel-rapl." >&2
+          exit 1
+        fi
+
+        # The constraint_*_power_limit_uw files are world-readable (only
+        # the write needs root), so this reads them back as the normal
+        # user - no second privileged call needed.
+        for z in "${zones[@]}"; do
+          got_pl1_uw=$(cat "${z}constraint_0_power_limit_uw" 2>/dev/null || echo "")
+          got_pl2_uw=$(cat "${z}constraint_1_power_limit_uw" 2>/dev/null || echo "")
+          zname=$(cat "${z}name" 2>/dev/null || echo "$z")
+          check_limit "$zname PL1" "$(awk -v v="$got_pl1_uw" 'BEGIN{ if (v!="") print v/1e6 }')" "$(awk -v p="$pl1_uw" 'BEGIN{print p/1e6}')" 0.5
+          check_limit "$zname PL2" "$(awk -v v="$got_pl2_uw" 'BEGIN{ if (v!="") print v/1e6 }')" "$(awk -v p="$pl2_uw" 'BEGIN{print p/1e6}')" 0.5
+        done
+        ;;
+
+      *)
+        echo "error: unrecognized CPU vendor in /proc/cpuinfo (neither GenuineIntel nor AuthenticAMD) - profile switching isn't implemented for this hardware." >&2
+        exit 1
+        ;;
+    esac
 
     echo "$key" > "$STATE_FILE"
 
