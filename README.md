@@ -137,6 +137,46 @@ have their own tools for the equivalents (systemd user services, `pacman -Rns`, 
 etc.), so bolting them onto this plugin would just be duplicate, worse versions. Say if you
 want any of these added anyway.
 
+## Undervolting (tried, doesn't work on this chip)
+
+Looked into whether Curve Optimizer could push performance further than the TDP/Tctl
+ceiling in the Benchmarks section above. Short answer: no, not on the V3's 8840U -
+confirmed directly, not assumed.
+
+`ryzenadj` exposes it (`--set-coall`, `--set-coper`, `--set-cogfx` for all-core,
+per-core, and iGPU curve offsets respectively), and the encoding risk people worry
+about turns out not to matter: `ryzenadj` accepts a plain negative integer on the CLI
+(e.g. `--set-coall=-10`) and does the two's-complement packing itself - no manual bit
+math needed. The actual problem is upstream of any of that:
+
+```
+$ sudo ryzenadj --set-coall=-10
+set_coall is rejected by SMU
+$ sudo ryzenadj --set-coper=-10
+set_coper is rejected by SMU
+$ sudo ryzenadj --set-cogfx=-10
+set_cogfx is rejected by SMU
+$ sudo ryzenadj --enable-oc
+set_enable_oc is not supported on this family
+```
+
+All four rejected outright by the SMU firmware itself (not a `ryzenadj`/`ryzen_smu`
+error - the module is detected and working fine; the SMU is actively declining the
+command). amdgpu's OverDrive path (`pp_od_clk_voltage`) is unlocked but only exposes an
+SCLK *clock range* (800-2700MHz) - no `OD_VDDGFX_OFFSET`/voltage entry at all, and
+2700MHz is already the 780M's stock boost clock, so there's no real headroom hiding
+there either.
+
+**This isn't Minisforum-specific.** A OneXFly F1 Pro owner (different OEM, same Ryzen 7
+8840U) hit the identical `set_coall is rejected by SMU` error with no resolution found.
+By contrast, a newer Ryzen AI HX 370 reportedly accepts `--set-coall` fine (just not
+`--set-cogfx`) - so Curve Optimizer support genuinely varies by generation, and Hawk
+Point/8840U appears to be one AMD locks out at the SMU level regardless of which OEM
+builds the board. No one in the threads checked has a working software undervolt for
+this chip. Matches the earlier finding that this platform's firmware (same layer that
+blocks a custom BIOS/AGESA) locks out voltage control entirely - not a Linux gap, not
+a `ryzenadj` version issue, not fixable from the OS side.
+
 ## Display refresh rate
 
 Each profile button is labelled with the refresh rate it switches the screen to
