@@ -77,6 +77,28 @@ Boost actually beat Max. A 40W "Turbo" profile was dropped for that reason (+0.5
 Boost, 8C hotter), and 37W / 46W tested no better. Boost is the practical fast profile;
 Max mostly buys heat and fan noise.
 
+**2026-12-05 update, with `ryzen_smu` actually installed:** the above was measured
+without any way to read `ryzenadj`'s applied limits back (see the `ryzen_smu` section
+above) - everything came from external temp/fan/power observation. With real readback
+now working, two things explain *why* Max plateaus rather than just confirming *that*
+it does:
+
+- `STAPM LIMIT` is not a static ceiling. Five reads taken two seconds apart at idle, no
+  changes in between, returned 28.0 / 33.9 / 33.2 / 28.4 / 28.0W. STAPM is AMD's
+  **Skin-Temperature-Aware Power Management** loop - it continuously re-targets
+  sustained power to hold a skin-temp setpoint (`apu-skin-temp`, 45C by default), so it
+  self-throttles sustained draw independent of Tctl. The "cooler-limited above 35W"
+  result above is this loop clamping sustained power toward the high-20s/low-30s watts
+  to hold 45C skin temp, not (only) die-temp throttling.
+  - `--stt-apu` (skin-temp target) is therefore a second real lever, separate from
+    `--stapm-limit`: raising it lets STAPM climb higher before the loop clamps it,
+    at the cost of a hotter-to-touch case. Not tried yet.
+- A 165s all-core `stress-ng --cpu 16` run on Max sawtoothed Tctl 67C -> 90C -> ~70C
+  repeatedly (hits the 90C `tctl-temp` ceiling, throttles back, climbs again) rather
+  than settling flat - fan topped at 6759rpm, matching the 6900-7200rpm range above.
+  Short Fast/Slow boost windows (53W/43W as requested) still land fine; it's only the
+  long-term sustained number that the STT loop pulls down.
+
 The Quiet/Balanced/Performance Hz values aren't a guess - they're read straight out of
 `%APPDATA%\minisforum_space\logs\main.log` on the real Windows install, which logs every
 `setThermalMode`/`changeDisplayFrequency` call the stock app ever made. Checked 8+ months
@@ -197,11 +219,25 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
 
 ## Install
 
-1. Dependencies: `ryzenadj` (AUR: `ryzenadj-git`), `brightnessctl`, `jq` (reads
-   `profiles.json` and talks to `hyprctl`). `pacman -S brightnessctl jq` / install
-   ryzenadj from the AUR.
-2. `modprobe msr` if ryzenadj complains about MSR access (and add `msr` to
-   `/etc/modules-load.d/` to persist it).
+One command, installs every dependency and adds the plugin:
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/main/install.sh)
+```
+
+Run it from a real terminal, not piped through anything that hides its sudo/AUR
+prompts - it installs official-repo packages, builds two AUR packages (needs `yay` or
+`paru` already installed), loads kernel modules, and registers them to load at boot.
+Safe to re-run.
+
+Or by hand:
+
+1. Dependencies: `ryzenadj` (AUR: `ryzenadj-git`), `ryzen_smu` (AUR:
+   `ryzen_smu-dkms-git` - **the exact fork matters**, see below), `brightnessctl`, `jq`
+   (reads `profiles.json` and talks to `hyprctl`). `pacman -S brightnessctl jq` /
+   install the other two from the AUR.
+2. `modprobe msr ryzen_smu` (and add both to `/etc/modules-load.d/` to persist them
+   across reboots).
 3. `omarchy plugin add <this repo's git URL> --enable` (push this folder to a git repo
    first - that's the entire Omarchy distribution mechanism, no build step).
 4. Switching profiles calls `pkexec ryzenadj ...` once per switch, so a polkit prompt
@@ -211,6 +247,23 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
    - add a scoped polkit rule for `pkexec` + the exact `ryzenadj` path.
 5. Optional, V3 only: `sudo fan/minispace-fan-setup.sh install` for fan RPM and the
    Quiet / Balanced / Max fan buttons (see Fan).
+
+### Why `ryzen_smu` is a real dependency, not an optional nice-to-have
+
+Without it, `ryzenadj` falls back to reading raw `/dev/mem` directly - which current
+kernels block outright (`CONFIG_STRICT_DEVMEM=y` / `CONFIG_IO_STRICT_DEVMEM=y`, true on
+Omarchy's kernel, independent of Secure Boot/lockdown state). Writes to set a profile's
+TDP still go through and silently appear to work; `ryzenadj -i` just can't read
+anything back, so there's no way to confirm a profile actually applied, and the panel
+can never show real wattage.
+
+There are two differently-maintained AUR forks and they are **not** interchangeable:
+`ryzen_smu-dkms-git` (the one to use - its `drv_version` format is what `ryzenadj`'s
+compatibility check expects) and `ryzen_smu_vermeer_phoenix-git` (builds and loads
+fine, exposes the same `/sys/kernel/ryzen_smu_drv/*` files, but `ryzenadj` rejects its
+version string and falls back to the blocked `/dev/mem` path anyway - same silent
+failure as having no driver at all). If `sudo ryzenadj -i` doesn't print "detected
+compatible ryzen_smu kernel module" as its first line, you have the wrong one.
 
 ## Known gaps / things to check on real hardware
 
