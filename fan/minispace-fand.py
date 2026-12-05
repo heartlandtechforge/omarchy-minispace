@@ -59,6 +59,14 @@ BATTERY_TEMP_OFFSET = 0x7A  # DSDT ERAM field TMPL (TMPH at 0x7B)
 
 # Only the board this protocol was traced on. Other Minisforum models may
 # use a different EC layout, and sending unknown EC commands is not safe.
+#
+# Deliberately excludes the V3SE: it looks like a trim of the same tablet
+# (same vendor string, same "V3" naming family) but is actually a different
+# platform - older CPU generation (Ryzen 7 7735U "Rembrandt" vs. this
+# board's 8840U "Hawk Point") and a different, lower-spec display panel
+# (60Hz 1920x1200 vs. 165Hz 2560x1600). Both are strong signals its EC
+# firmware differs too, and there is no V3SE to verify that on. If you own
+# one and want to help, see Portability in the README.
 SUPPORTED = {("Micro Computer (HK) Tech Limited", "V3")}
 
 
@@ -200,7 +208,14 @@ def take_request():
 def main():
     board = (dmi("sys_vendor"), dmi("product_name"))
     if board not in SUPPORTED:
-        log(f"unsupported board {board!r}, exiting")
+        vendor, product = board
+        if vendor == "Micro Computer (HK) Tech Limited" and "V3" in product:
+            log(f"board {board!r} looks like a V3 variant (V3SE?), but its EC "
+                f"is unverified - different CPU/display from the V3 this "
+                f"protocol was traced on, so refusing rather than guess at EC "
+                f"commands (see README Portability). exiting")
+        else:
+            log(f"unsupported board {board!r}, exiting")
         return 0  # clean exit so systemd does not restart-loop
 
     os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)

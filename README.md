@@ -56,7 +56,9 @@ not just Minisforum hardware.
 - **EC fan control** (`minispace-fand`): the one genuinely hardware-locked piece -
   talks to the V3's embedded controller using command bytes reverse-engineered from
   Minisforum's own Windows DLL. Other Minisforum models almost certainly have a
-  different EC command set; this won't work on them, or on non-Minisforum hardware.
+  different EC command set - **including the V3SE**, despite the name, see Known gaps
+  - so this won't work on them, or on non-Minisforum hardware; it's an explicit
+  DMI-checked whitelist, not a guess, and refuses cleanly on anything not on it.
   Already degrades gracefully (see Fan) - if the service isn't there or doesn't
   respond, the dashboard just omits fan RPM/EC mode, nothing breaks. Extending this to
   another model needs someone with that actual hardware to reverse-engineer its EC
@@ -440,8 +442,17 @@ plugin. Uninstall them yourself (`yay -R ryzenadj-git ryzen_smu-dkms-git` /
 
 ## Known gaps / things to check on real hardware
 
-- **Fan on other Minisforum models**: `minispace-fand` is V3-only. Other boards fall back
-  to hwmon `fan1_input`, which usually isn't there.
+- **Fan on other Minisforum models, including the V3SE**: `minispace-fand` checks
+  `sys_vendor`/`product_name` via DMI and only runs on an exact `("Micro Computer (HK)
+  Tech Limited", "V3")` match - every other board, including the V3SE, falls back to
+  hwmon `fan1_input` (which usually isn't there either). This is deliberate, not an
+  oversight: the V3SE looks like a trim of the same tablet but is actually a different
+  CPU generation (7735U "Rembrandt" vs. this board's 8840U "Hawk Point") with a
+  different display panel, both signs its EC firmware differs too - sending this
+  board's EC commands to unverified hardware is how you brick a fan controller, so it
+  refuses rather than guesses. If you own a V3SE and want to help extend this, the log
+  (`journalctl -u minispace-fand`) now says so explicitly instead of a generic
+  "unsupported board".
 - **TDP wattages**: Performance (28W) and Quiet (15W) match the stock V3 table; Balanced's
   18-22W spread brackets stock's 18W (battery) / 22W (plugged in). Tune them (or
   add/remove profiles) via `~/.config/minispace/profiles.json`.
