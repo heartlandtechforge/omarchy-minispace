@@ -121,6 +121,32 @@ case "$cmd" in
       fi
     fi
 
+    # Everything below this point gets interpolated, unquoted, into a
+    # string handed to `pkexec bash -c ...` - a root shell. stapm/slow/fast
+    # come from jq arithmetic so they're already plain integers, but $epp
+    # can come straight from a user-editable profiles.json (the ".epp"
+    # override) and $tctl from this script's own CLI arg, so both are
+    # validated here, at the privilege boundary, rather than trusted.
+    # kernel's energy_performance_preference accepts exactly these strings.
+    case "$epp" in
+      default|performance|balance_performance|balance_power|power) ;;
+      *)
+        echo "error: profile '$key' has an invalid epp value '$epp' - must be one of default/performance/balance_performance/balance_power/power" >&2
+        exit 1
+        ;;
+    esac
+    for n in "$stapm" "$slow" "$fast" "$tctl"; do
+      [[ "$n" =~ ^[0-9]+$ ]] || { echo "error: non-numeric value '$n' computed for profile '$key' - refusing to build a privileged command from it" >&2; exit 1; }
+    done
+
+    # Private, unpredictable temp files for this run only - a fixed path
+    # like /tmp/minispace.out would let another local user pre-plant a
+    # symlink there ahead of the privileged write. Cleaned up on exit
+    # either way.
+    out_file="$(mktemp)"
+    err_file="$(mktemp)"
+    trap 'rm -f "$out_file" "$err_file"' EXIT
+
     check_limit() {  # check_limit <label> <actual> <requested-watts> <tolerance-watts>
       local label="$1" actual="$2" requested="$3" tol="$4"
       if [ -z "$actual" ]; then
@@ -145,6 +171,16 @@ case "$cmd" in
           echo "error: ryzenadj not found in PATH. Install it first (AUR: ryzenadj-git) - see README." >&2
           exit 1
         fi
+        # Resolved via this (unprivileged) user's own PATH, which something
+        # else running as that user could have poisoned earlier - don't
+        # trust that resolution for a binary about to run as root. Require
+        # it to actually be the one at the one real, fixed install location
+        # ryzenadj-git uses, not wherever PATH happened to point.
+        if [ "$ryzenadj_bin" != "/usr/bin/ryzenadj" ] || [ ! -x /usr/bin/ryzenadj ]; then
+          echo "error: ryzenadj resolved to '$ryzenadj_bin', not the expected /usr/bin/ryzenadj - refusing to run it as root. Reinstall via the AUR package (ryzenadj-git) rather than a manual build elsewhere." >&2
+          exit 1
+        fi
+        ryzenadj_bin="/usr/bin/ryzenadj"
 
         # One pkexec call for the TDP write, the EPP write, and a
         # verification read, so switching profiles prompts for
@@ -157,8 +193,9 @@ case "$cmd" in
         priv_cmd="$priv_cmd && for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
         priv_cmd="$priv_cmd; rc=\$?; '$ryzenadj_bin' -i; exit \$rc"
 
-        if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
-          echo "error: profile switch failed - see /tmp/minispace.err" >&2
+        if ! pkexec bash -c "$priv_cmd" >"$out_file" 2>"$err_file"; then
+          echo "error: profile switch failed:" >&2
+          cat "$err_file" >&2
           echo "  common causes: msr kernel module not loaded (modprobe msr)," >&2
           echo "  no polkit agent running, or ryzenadj unsupported on this chip." >&2
           exit 1
@@ -172,7 +209,7 @@ case "$cmd" in
         # comparing it to the requested value would be a constant false
         # positive.
         get_limit() {  # get_limit <label-pattern>
-          awk -F'|' -v pat="$1" '$2 ~ pat { v=$3; gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }' /tmp/minispace.out
+          awk -F'|' -v pat="$1" '$2 ~ pat { v=$3; gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }' "$out_file"
         }
         check_limit "fast-limit" "$(get_limit "PPT LIMIT FAST")" "$(awk -v f="$fast" 'BEGIN { print f / 1000 }')" 0.5
         check_limit "slow-limit" "$(get_limit "PPT LIMIT SLOW")" "$(awk -v s="$slow" 'BEGIN { print s / 1000 }')" 0.5
@@ -209,8 +246,9 @@ case "$cmd" in
         done
         priv_cmd="$priv_cmd for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
 
-        if ! pkexec bash -c "$priv_cmd" >/tmp/minispace.out 2>/tmp/minispace.err; then
-          echo "error: profile switch failed - see /tmp/minispace.err" >&2
+        if ! pkexec bash -c "$priv_cmd" >"$out_file" 2>"$err_file"; then
+          echo "error: profile switch failed:" >&2
+          cat "$err_file" >&2
           echo "  common causes: no polkit agent running, RAPL limits locked by firmware," >&2
           echo "  or this platform doesn't expose /sys/class/powercap/intel-rapl." >&2
           exit 1
