@@ -290,15 +290,19 @@ this file is context, not a substitute for checking current state.
     `preview.png` at the repo root (and pointing README's image reference
     at the new path) - no version bump, since this changes nothing about
     the plugin's actual installed behavior, same as the v0.9.10-adjacent
-    screenshot-add commit. **Not yet confirmed working** - the catalog
-    snapshot checked was already slightly stale relative to the live repo
-    (showed `v0.9.9`/`67bd97c3b...` state after `v0.9.10` had already been
-    pushed), so catalog refresh isn't triggered on every push; check
-    `https://plugins.omarchy.org/catalog.json` for a
-    `heartlandtechforge.minispace` entry with a `previewImage` after the
-    next refresh, whenever that is, before calling this confirmed. If it
-    doesn't appear after a reasonable wait, re-check this reasoning rather
-    than assume the mechanism is understood correctly.
+    screenshot-add commit. **Confirmed NOT instant, checked the actual
+    trigger rather than just wait-and-hope**: read
+    `.github/workflows/refresh-catalog.yml` in the marketplace repo - the
+    full catalog rebuild (which re-derives `previewImage`, `version`,
+    `omarchyCompat`, everything) runs on `cron: "17 4 * * *"` (04:17 UTC
+    daily) or manual `workflow_dispatch` only, NOT on every push to a
+    listed plugin's repo. Re-checked `catalog.json` at 2026-12-06 03:23 UTC
+    (pushed `preview.png` well before that) - still showed the stale
+    `v0.9.9`/`67bd97c3b...`/`qt612-unqualified-color` snapshot from the
+    original approval, confirming no refresh had run since. Next scheduled
+    refresh: 2026-12-06 04:17 UTC. Check `catalog.json` again sometime
+    after that (the job itself can take a while - refresh, test, publish,
+    deploy are separate sequential jobs) before concluding either way.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
