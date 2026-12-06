@@ -12,7 +12,8 @@ this file is context, not a substitute for checking current state.
 ## Current status
 
 - **Published and approved**: omacom/omarchy-plugin-marketplace#16994.
-  Live at https://omarchyplugins.com/plugin.html?id=heartlandtechforge.minispace.
+  Live at https://plugins.omarchy.org/plugin.html?id=heartlandtechforge.minispace
+  (the old `omarchyplugins.com` link 301-redirects here now - update bookmarks).
   Final labels: `submission`, `validated`, `listed`, `manual-setup`,
   `security-review-required`, `approved-and-verified`. Verification method
   `maintainer-reviewed` - the bot's own note: "Verification applies only to
@@ -226,6 +227,46 @@ this file is context, not a substitute for checking current state.
     output before trusting it. Re-ran the full install.sh live; still
     correctly takes the no-op skip path on this already-migrated,
     single-kernel dev machine.
+  - **v0.9.10 (self-initiated, not a reviewer finding - found while checking
+    why a README screenshot didn't appear on the listing page)**: added a
+    screenshot to the README and confirmed it resolves via
+    `raw.githubusercontent.com` (200), but it never shows on the actual
+    marketplace listing page - checked why rather than assume a caching
+    delay. The listing page (`plugin.html`) is client-rendered from
+    `catalog.json`, and a plugin's detail-page image comes from an explicit
+    `previewImage` field in that catalog entry (validated through
+    `safePreviewSrc()` in `assets/js/plugin.js`, which does accept an
+    arbitrary `https:` URL, not just the marketplace's own
+    `assets/img/plugins/...` path) - it is NOT scraped from the README's
+    markdown/images at all. Our catalog entry (fetched directly) has no
+    `previewImage` key; 6402/7437 other listed plugins do, all pointing at
+    `assets/img/plugins/...` (marketplace-hosted, not the plugin's own
+    repo) - so this is something the marketplace's own tooling/reviewers
+    populate, not something a plugin's README can set by itself. Screenshot
+    stays in the README (useful on GitHub regardless), but don't expect it
+    on the listing page without a separate submission step - come back to
+    this if/when that mechanism is understood.
+    While fetching our own `catalog.json` entry to check the above, noticed
+    `"omarchyCompat": {"status": "needs-fixes", "issues":
+    ["qt612-unqualified-color"]}` - a real, previously-unnoticed finding,
+    not from the human reviewer (the marketplace's own static QML compat
+    checker, informational/non-blocking per its own test suite, which is
+    why it didn't block approval). Confirmed via `gh search code` across
+    public repos that this flag means: Qt 6.12 ships its own built-in
+    `Color` type, which can shadow a plugin's own `qs.Commons` `Color`
+    singleton when it's used unqualified (`import qs.Commons` without an
+    alias) - several other marketplace plugins hit and fixed the identical
+    flag the same way. `Panel.qml` imported `qs.Commons` unqualified and
+    used bare `Color.foreground`/`Color.urgent` in 4 places. Fixed by
+    adding a second, aliased import (`import qs.Commons as Commons`)
+    alongside the existing unqualified one - NOT replacing it, since
+    `Style.*` (also from `qs.Commons`, used extensively elsewhere in this
+    file) isn't part of this compat flag and would have broken if the
+    unqualified import were removed instead of supplemented - then
+    qualifying just the 4 `Color.` references to `Commons.Color.`. Verified
+    with `omarchy plugin validate .` (exit 0) and `omarchy agent look
+    plugin .` (screenshotted the live widget, "Balanced" label rendering
+    correctly, no QML errors reported).
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
@@ -275,6 +316,16 @@ this file is context, not a substitute for checking current state.
 
 ## Established patterns - follow these, don't re-derive them
 
+- **Qualify `qs.Commons` identifiers that collide with a Qt 6.12 built-in
+  type, without un-qualifying the rest.** `Color` is the one that collides
+  (Qt 6.12 ships its own `Color` type) - the marketplace's static compat
+  checker flags bare `Color.*` usage as `qt612-unqualified-color`. Fix by
+  ADDING `import qs.Commons as Commons` alongside the existing unqualified
+  `import qs.Commons`, then qualifying only the colliding identifier
+  (`Color.` -> `Commons.Color.`). Don't replace the unqualified import
+  outright - this file also uses `Style.*` from the same module extensively
+  and unqualified, which isn't part of the Qt 6.12 collision and would
+  break for no reason if the plain import were removed (v0.9.10).
 - **Never claim a hardware finding without a controlled test.** This
   codebase has one real self-correction in its history (an `apu-skin-temp`
   claim made from an invalid idle-vs-loaded comparison, caught and fixed by
@@ -323,7 +374,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.9/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.10/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.

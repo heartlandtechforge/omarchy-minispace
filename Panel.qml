@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -107,7 +108,7 @@ Panel {
     ? barIcon + " " + (currentProfile ? currentProfile.label : "—")
     : barIcon
   readonly property bool vertical: bar ? bar.vertical : false
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property var actions: [
@@ -464,7 +465,7 @@ Panel {
           wrapMode: Text.WordWrap
           textFormat: Text.PlainText
           text: root.lastError
-          color: Color.urgent
+          color: Commons.Color.urgent
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
@@ -760,7 +761,7 @@ Panel {
       Text {
         textFormat: Text.PlainText
         text: Model.formatPercent(level)
-        color: level >= 90 ? Color.urgent : root.foreground
+        color: level >= 90 ? Commons.Color.urgent : root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -782,7 +783,7 @@ Panel {
         anchors.verticalCenter: track.verticalCenter
         height: track.height
         radius: track.radius
-        color: level >= 90 ? Color.urgent : root.foreground
+        color: level >= 90 ? Commons.Color.urgent : root.foreground
         width: level >= 0 ? Math.max(track.height, track.width * Math.min(1, level / 100)) : 0
 
         Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
