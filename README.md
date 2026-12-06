@@ -405,8 +405,18 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
 packages, `ryzenadj` from a stable checksummed AUR release, `ryzen_smu` built from one
 pinned upstream commit (see below - not an AUR package at all, and not the mutable
 `-git` forks older versions of this script used), kernel module load + persistence
-across reboots. Safe to re-run. Read it before running it, same as you would for any
-script that uses `sudo`:
+across reboots. Safe to re-run.
+
+**Quick install**, if you're fine trusting this script sight-unseen (it needs `sudo`
+and builds a kernel module, so know what that means for your system):
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh)
+```
+
+**Recommended: read it first.** Same script, but fetched to a file so you can look it
+over before anything runs - worth doing for anything that uses `sudo`, the same as you
+would for any other installer:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh -o /tmp/minispace-install.sh
@@ -414,9 +424,10 @@ less /tmp/minispace-install.sh   # read it
 bash /tmp/minispace-install.sh
 ```
 
-That fetches the script from a tagged release rather than the `main` branch, so what
-you read in `less` is what actually runs, even if `main` has moved on by the time you
-run it. Use the latest release tag, not necessarily `v0.9.10` - check
+Both fetch the script from a tagged release rather than the `main` branch, so what you
+run (or read in `less`) is guaranteed to be what actually runs, even if `main` has
+moved on by the time you run it. Use the latest release tag, not necessarily
+`v0.9.10` - check
 [the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
 
 Or by hand:
