@@ -151,6 +151,33 @@ this file is context, not a substitute for checking current state.
     entry existing, and the fixed code does not. Re-ran the full
     install.sh live on this single-kernel machine; unaffected, still
     takes the v0.9.6 skip-rebuild path correctly.
+  - **v0.9.8 (self-audit, not a reviewer finding)**: after 8 straight
+    reviewer rounds each catching something real, did a full
+    fine-tooth-comb pass over every script in the plugin (not just
+    install.sh) looking for the same bug shapes before waiting for a
+    9th round. Found two minor things, neither comparable in severity
+    to what the reviewer has caught (no supply-chain, TOCTOU, or
+    data-loss risk in either): (1) `fan-setup.sh` unconditionally
+    `systemctl restart`ed the fan daemon on every `install` run even
+    when already correctly running with identical files - same shape
+    as the v0.9.6 ryzen_smu forced-reload fix, far lower stakes (a
+    ~1s gap in fan readings, not a kernel module), fixed by comparing
+    the staged files/config against what's already installed and
+    skipping the restart when nothing changed; (2)
+    `minispace-brightness.sh` passed `$pct` straight to `brightnessctl
+    set "${pct}%"` with no validation - not an injection risk (no
+    shell involved, unprivileged), just a missing sanity check, fixed
+    with a `^[0-9]+$`/0-100 range check. Also swept every other script
+    (`minispace-mode.sh`, `-stats.sh`, `-refresh.sh`, `-fan.sh`) and
+    `Panel.qml`'s process calls (all use the safe array-argv `command:
+    [...]` form, no shell-string interpolation) and found nothing
+    else. Verified the embedded SHA256 hashes in `fan-setup.sh` still
+    match the current files (no silent drift). Tested both fixes live:
+    the brightness validation correctly accepts 0-100 and rejects
+    non-numeric/out-of-range input; the fan-setup restart-skip was
+    confirmed via `bash -x` trace to correctly set `restart_needed=0`
+    once the installed files/config genuinely match, and printed its
+    new skip message on a clean re-run.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
@@ -247,7 +274,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.7/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.8/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.

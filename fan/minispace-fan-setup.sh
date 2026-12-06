@@ -58,8 +58,25 @@ case "${1:-}" in
     cp "$HERE/minispace-fand.service" "$stage/minispace-fand.service"
     verify_sha256 "$stage/minispace-fand.py" "$EXPECTED_FAND_SHA256"
     verify_sha256 "$stage/minispace-fand.service" "$EXPECTED_SERVICE_SHA256"
+
+    new_fand_conf="uid=$(id -u "$owner")"
+    # Only force a restart if something that actually affects the running
+    # daemon changed, or it isn't running at all - restarting a correctly
+    # running daemon on every re-run (the previous behavior) was needless
+    # disruption. Same shape as the ryzen_smu forced-reload fix elsewhere
+    # in this plugin, much lower stakes here (a ~1s gap in fan readings,
+    # not a kernel module), but no reason not to apply it.
+    restart_needed=1
+    if systemctl is-active --quiet minispace-fand.service \
+        && [ -f "$LIB/minispace-fand.py" ] && [ -f "$UNIT" ] \
+        && cmp -s "$stage/minispace-fand.py" "$LIB/minispace-fand.py" \
+        && cmp -s "$stage/minispace-fand.service" "$UNIT" \
+        && [ "$(cat /etc/minispace/fand.conf 2>/dev/null)" = "$new_fand_conf" ]; then
+      restart_needed=0
+    fi
+
     install -d -m 0755 -o root -g root /etc/minispace
-    printf 'uid=%s\n' "$(id -u "$owner")" > /etc/minispace/fand.conf
+    printf '%s\n' "$new_fand_conf" > /etc/minispace/fand.conf
     chmod 0644 /etc/minispace/fand.conf
     install -d -m 0755 -o root -g root "$LIB"
     install -m 0644 -o root -g root "$stage/minispace-fand.py" "$LIB/minispace-fand.py"
@@ -74,7 +91,11 @@ case "${1:-}" in
     fi
     systemctl daemon-reload
     systemctl enable minispace-fand.service
-    systemctl restart minispace-fand.service
+    if [ "$restart_needed" -eq 1 ]; then
+      systemctl restart minispace-fand.service
+    else
+      echo "minispace-fand.service already running with identical files and config - skipping restart"
+    fi
     sleep 3
     if [ -s /run/minispace/fan_rpm ]; then
       echo "fan service running: $(cat /run/minispace/fan_rpm) RPM, battery $(cat /run/minispace/battery_temp 2>/dev/null || echo '?') C"

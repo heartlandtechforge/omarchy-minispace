@@ -19,7 +19,11 @@ case "$cmd" in
     ;;
   set)
     pct="${2:-}"
-    [ -n "$pct" ] || usage
+    # The caller (Panel.qml) always clamps to a plain 1-100 integer before
+    # calling, but this script is also directly callable - validate rather
+    # than trust, so an unexpected value here is caught and reported
+    # instead of handed straight to brightnessctl.
+    [[ "$pct" =~ ^[0-9]+$ ]] && [ "$pct" -ge 0 ] && [ "$pct" -le 100 ] || usage
     if ! command -v brightnessctl >/dev/null 2>&1; then
       echo "error: brightnessctl not installed" >&2
       exit 1
