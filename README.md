@@ -6,6 +6,8 @@ tablet (AMD Ryzen 7 8840U "Hawk Point") on Linux instead of Windows.
 
 Published on the [Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=heartlandtechforge.minispace).
 
+![MiniSpace panel open on a Minisforum V3, showing the Balanced profile active, live CPU/memory/disk/battery stats, per-sensor temperatures, and the display/fan/device rows](https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/main/screenshots/panel.png)
+
 **Most of it isn't actually V3-specific.** The dashboard, TDP profiles
 (AMD via `ryzenadj`, Intel via RAPL), and refresh-rate switching are all
 generic enough to work on other mini PCs - AMD or Intel, Minisforum or not.
