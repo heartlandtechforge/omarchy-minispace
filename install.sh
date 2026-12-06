@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.2/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.3/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.2 - check
+# Use the latest release tag, not necessarily v0.9.3 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -70,6 +70,13 @@ say "Installing the newly built ryzenadj"
 # reviewer flagged: a failure installing the new .pkg.tar.zst right
 # after would leave neither installed. Mitigated with a real rollback:
 # if the new install fails, restore the old package from pacman's cache.
+#
+# A second reviewer pass caught that the rollback archive's existence
+# was only checked AFTER a failed install, not before removing the old
+# package - meaning a missing cache file was only discovered once it
+# was already too late to matter. Now checked up front: if there's an
+# old package installed but no cached copy of it to fall back to, this
+# refuses to remove it rather than proceed without a safety net.
 # `pacman -Qi` resolves through virtual "provides" (the stable ryzenadj
 # package itself provides "ryzenadj-git", so once it's installed -Qi on
 # the old name finds the NEW package and reports success) - use `-Qq`
@@ -82,15 +89,15 @@ if pacman -Qq | grep -qx ryzenadj-git; then
   old_ryzenadj_cache="$(pacman -Qi ryzenadj-git | awk -F': ' '
     /^Name/{n=$2} /^Version/{v=$2} /^Architecture/{a=$2}
     END{print "/var/cache/pacman/pkg/" n "-" v "-" a ".pkg.tar.zst"}')"
+  [ -f "$old_ryzenadj_cache" ] \
+    || die "ryzenadj-git is installed but no cached package ($old_ryzenadj_cache) exists to roll back to if the new install fails - refusing to remove it. This usually means pacman's cache has been cleared (e.g. paccache -r); if you're fine proceeding without a rollback, remove ryzenadj-git yourself first (sudo pacman -R ryzenadj-git) and re-run this script."
   sudo pacman -R --noconfirm ryzenadj-git
 fi
 if ! sudo pacman -U --noconfirm "$ryzenadj_pkg"; then
-  if [ -n "$old_ryzenadj_cache" ] && [ -f "$old_ryzenadj_cache" ]; then
+  if [ -n "$old_ryzenadj_cache" ]; then
     echo "warning: installing the new ryzenadj failed - restoring ryzenadj-git from cache" >&2
     sudo pacman -U --noconfirm "$old_ryzenadj_cache" \
       || echo "error: restoring ryzenadj-git from cache also failed - reinstall manually: $AUR_HELPER -S ryzenadj-git" >&2
-  else
-    echo "error: no cached ryzenadj-git package found to restore - reinstall manually: $AUR_HELPER -S ryzenadj-git" >&2
   fi
   die "failed to install the new ryzenadj package"
 fi
@@ -147,31 +154,35 @@ sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
 sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
   || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
 
+say "Installing the newly built ryzen_smu module"
+# Installed BEFORE removing any old AUR package, not after: a reviewer
+# pointed out the previous order (remove old, then dkms install new)
+# could leave the prior, working module unavailable if install failed.
+# `dkms install` writes to an unversioned, shared destination
+# (/usr/lib/modules/<kernel>/updates/dkms/ryzen_smu.ko.zst - confirmed
+# from this script's own install logs, no version string in that path),
+# so installing this pinned version doesn't depend on whether some
+# other dkms-registered version of the same module is still present -
+# it's a straightforward overwrite either way. If this fails, the old
+# AUR package (if any) is never touched and keeps working.
+sudo dkms install "ryzen_smu/$RYZEN_SMU_VER" \
+  || die "dkms install failed after a successful build - the ryzen_smu module is not installed, but nothing existing was touched. Check 'dkms status' and 'journalctl -xe', then try: sudo dkms install ryzen_smu/$RYZEN_SMU_VER"
+
 say "Removing any previous ryzen_smu AUR package"
 # There's no stable, versioned ryzen_smu AUR package, only "-git"
 # variants that always track upstream HEAD at build time - exactly the
 # same unpinned-kernel-module finding. Removed only now that the pinned
-# replacement above already built successfully - which also retires the
-# "two incompatible forks" trap this script used to have to explain
-# (see README git history if curious).
-#
-# A reviewer asked for a tested rollback path here too. `dkms install`
-# at this point is just copying the already-built, already-verified .ko
-# and running depmod - a much smaller failure surface than a network
-# download, and not something a plain re-install can meaningfully
-# "roll back" to (the old AUR package's own module was already removed
-# from the DKMS tree above, so restoring it means reinstalling that
-# whole package, not just undoing one file copy). A clear, actionable
-# error instead of a silent half-installed state is the honest version
-# of that ask for this specific step.
+# replacement above is already built and installed - which also retires
+# the "two incompatible forks" trap this script used to have to explain
+# (see README git history if curious). Pure cleanup from here: the new
+# module is already in place regardless of what happens to the old
+# package's own (now-redundant) DKMS registration.
 for pkg in ryzen_smu-dkms-git ryzen_smu_vermeer_phoenix-git; do
   pacman -Qq | grep -qx "$pkg" || continue
   say "Removing $pkg"
   sudo pacman -R --noconfirm "$pkg" "${pkg}-debug" 2>/dev/null \
     || sudo pacman -R --noconfirm "$pkg"
 done
-sudo dkms install "ryzen_smu/$RYZEN_SMU_VER" \
-  || die "dkms install failed after a successful build - the ryzen_smu module is not installed. Check 'dkms status' and 'journalctl -xe', then try: sudo dkms install ryzen_smu/$RYZEN_SMU_VER"
 
 say "Loading kernel modules (msr, ryzen_smu) and registering them at boot"
 sudo modprobe msr
