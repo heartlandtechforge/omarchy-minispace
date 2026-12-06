@@ -303,6 +303,21 @@ this file is context, not a substitute for checking current state.
     refresh: 2026-12-06 04:17 UTC. Check `catalog.json` again sometime
     after that (the job itself can take a while - refresh, test, publish,
     deploy are separate sequential jobs) before concluding either way.
+  - **The listing page has no quick-install command box for this plugin -
+    intentional, not a bug.** The user asked why. Our catalog entry has
+    `installAvailable: false` and a generic `installNote` ("requires
+    additional setup... follow the upstream installation instructions").
+    Traced this to `communityInstall()` in `build-catalog.mjs`: a plugin
+    gets the default `installAvailable: true` +
+    `omarchy plugin add <repo> --enable` one-liner UNLESS the marketplace's
+    own submission config carries a `mode: "manual"` installation override
+    for it - which ours does, set in the marketplace repo (not ours),
+    almost certainly by the reviewer during approval, matching the issue's
+    `manual-setup` label. This is correct: `omarchy plugin add` alone only
+    adds the QML widget shell - it doesn't install `ryzenadj`, build
+    `ryzen_smu`, load kernel modules, or set up the fan service, so showing
+    that as "the install command" would silently ship a broken widget.
+    Nothing to fix on our side; don't re-investigate this as a bug later.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
