@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.3/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.4/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.3 - check
+# Use the latest release tag, not necessarily v0.9.4 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -155,18 +155,32 @@ sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
   || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
 
 say "Installing the newly built ryzen_smu module"
-# Installed BEFORE removing any old AUR package, not after: a reviewer
-# pointed out the previous order (remove old, then dkms install new)
-# could leave the prior, working module unavailable if install failed.
-# `dkms install` writes to an unversioned, shared destination
-# (/usr/lib/modules/<kernel>/updates/dkms/ryzen_smu.ko.zst - confirmed
-# from this script's own install logs, no version string in that path),
-# so installing this pinned version doesn't depend on whether some
-# other dkms-registered version of the same module is still present -
-# it's a straightforward overwrite either way. If this fails, the old
-# AUR package (if any) is never touched and keeps working.
-sudo dkms install "ryzen_smu/$RYZEN_SMU_VER" \
-  || die "dkms install failed after a successful build - the ryzen_smu module is not installed, but nothing existing was touched. Check 'dkms status' and 'journalctl -xe', then try: sudo dkms install ryzen_smu/$RYZEN_SMU_VER"
+# `dkms install` for a module name implicitly uninstalls whatever OTHER
+# version of that same module is currently active for this kernel
+# FIRST - straight from the dkms manual: "If a different version of the
+# module is installed for that kernel, it is uninstalled first, so that
+# none of its kernel modules are left behind." A reviewer caught that
+# installing the new version before removing the old AUR *package*
+# (the previous fix) doesn't actually prevent this - dkms does its own
+# internal uninstall-then-install regardless of what order this script
+# calls things in, so a failure partway through the new install can
+# still leave the kernel with no ryzen_smu module at all. Capture
+# whatever version is currently active for this kernel first, so a
+# failed install has something to roll back to.
+old_ryzen_smu_ver="$(dkms status ryzen_smu 2>/dev/null \
+  | grep ", $(uname -r)," | grep ": installed" \
+  | sed -E 's#^ryzen_smu/([^,]+),.*#\1#' | head -1)" || true
+if ! sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"; then
+  echo "warning: dkms install failed - dkms may have already uninstalled the previous version as part of this attempt; trying to restore it" >&2
+  if [ -n "$old_ryzen_smu_ver" ] && [ "$old_ryzen_smu_ver" != "$RYZEN_SMU_VER" ]; then
+    sudo dkms install "ryzen_smu/$old_ryzen_smu_ver" \
+      && echo "restored ryzen_smu/$old_ryzen_smu_ver" >&2 \
+      || echo "error: restoring ryzen_smu/$old_ryzen_smu_ver also failed - the system may have no ryzen_smu module installed. Check 'dkms status' and 'journalctl -xe'." >&2
+  else
+    echo "error: no previous ryzen_smu version was recorded to restore - the system may have no ryzen_smu module installed." >&2
+  fi
+  die "failed to install the new ryzen_smu module"
+fi
 
 say "Removing any previous ryzen_smu AUR package"
 # There's no stable, versioned ryzen_smu AUR package, only "-git"

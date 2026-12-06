@@ -19,9 +19,9 @@ this file is context, not a substitute for checking current state.
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
   `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
   privileged files installed straight from the mutable checkout) has gone
-  through **four fix rounds so far** - the reviewer re-reviews fast
+  through **five fix rounds so far** - the reviewer re-reviews fast
   (usually within a minute or two of each fix comment) and each round has
-  caught something real on re-examination, so **assume there may be a 5th
+  caught something real on re-examination, so **assume there may be a 6th
   round pending** and check the issue before treating this as settled:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
@@ -49,18 +49,41 @@ this file is context, not a substitute for checking current state.
     file to fall back to. Also reordered the `ryzen_smu` swap so `dkms
     install` of the new module runs *before* removing the old AUR
     package (previously: remove old, then install new - the exact gap
-    just fixed for ryzenadj, still open here). Verified via the install
-    log that `dkms install` writes to an unversioned shared path
-    (`/usr/lib/modules/<kernel>/updates/dkms/ryzen_smu.ko.zst`, no version
-    in the filename) so installing the new version doesn't depend on the
-    old AUR package's dkms registration still being present - reasoned
-    from that real evidence rather than reinstalling the old (retired)
-    AUR package to test the transition directly, since Claude Code's auto
-    mode reasonably blocked that reinstall as resurrecting a package
-    being actively removed. **This specific transition (new dkms install
-    while the old AUR package is still registered) was not re-verified
-    live** - if a future report shows a problem there, start by actually
-    testing that scenario rather than trusting this reasoning further.
+    just fixed for ryzenadj, still open here). Reasoned (wrongly, as
+    v0.9.4 below found) that this reorder was sufficient, based on
+    `dkms install` writing to an unversioned shared path - without
+    checking the actual DKMS manual for how `install` behaves when a
+    *different* version of the same module is already active.
+  - **v0.9.4**: the reviewer cited the actual DKMS manual (`dkms.8`,
+    `install` section) showing the v0.9.3 reasoning was wrong: "If a
+    different version of the module is installed for that kernel, it is
+    uninstalled first" - meaning `dkms install ryzen_smu/<new>` itself
+    implicitly uninstalls the old AUR package's registered version
+    *before* installing the new one, regardless of what order this
+    script's own pacman/dkms calls run in. No script-level reordering
+    could prevent this - it's internal to `dkms install`. Fixed with a
+    real rollback instead: capture whichever version is currently marked
+    `installed` for this kernel *before* calling `dkms install` for the
+    new one, and if that install fails, `dkms install` the old version
+    back. Caught and fixed a real bug of its own while testing this: the
+    detection line piped `dkms status | grep ... | grep ... | sed ...`
+    into a bare variable assignment under `set -euo pipefail` - when
+    there's genuinely no match (the normal case right after this script's
+    own `dkms remove --all` of a stale same-version entry), `grep`'s
+    exit 1 propagated through the whole pipe and silently aborted the
+    script. Needed `|| true` on the assignment. Re-tested the full
+    install.sh and a live profile-switch after the fix; both clean
+    (one `pkexec` timeout during testing, retried and passed - the same
+    pre-existing environment flakiness noted below, not a regression).
+    **Still not re-verified live**: the actual failure-and-rollback path
+    itself (forcing `dkms install` of the new version to fail while the
+    old AUR package's version is genuinely still registered) - the old
+    AUR package is no longer installed on this dev machine, and
+    reinstalling it just to force that scenario was already blocked once
+    this session as resurrecting something being actively retired. If a
+    real rollback failure report ever comes in, start by actually
+    reproducing that exact scenario rather than trusting this code's
+    untested failure branch.
   - One open point from v0.9.1, not fixed and maybe not fully fixable:
     `fan-setup.sh` is still *run* as root straight from the mutable
     checkout, so checksum-verifying the files it installs doesn't protect
@@ -147,7 +170,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.3/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.4/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
@@ -161,11 +184,15 @@ this file is context, not a substitute for checking current state.
   rollback instead of just claiming the remove-then-install order is
   fine.** `install.sh`'s ryzenadj swap captures the old package's cached
   file path before removing it and restores from pacman's cache if the
-  new install fails. Be honest when a rollback genuinely isn't practical
-  for a given step (the ryzen_smu dkms swap gets a clear actionable error
-  instead, since "rolling back" there would mean rebuilding the whole old
-  package after its dkms entry is already gone) rather than overclaiming
-  a safety net that doesn't really exist.
+  new install fails. The ryzen_smu dkms swap originally got only a clear
+  error message here instead of a real rollback (reasoning that "rolling
+  back" would mean rebuilding the whole old package) - a later round
+  (v0.9.4) added a real one anyway: capture whichever dkms version is
+  currently `installed` for this kernel before the new `dkms install`
+  call, and `dkms install` that captured version back if the new one
+  fails. Don't assume a rollback is impractical without checking whether
+  the "old" state is still cheaply reachable (it was - via dkms itself,
+  not a full package rebuild).
 - **Verify a rollback's prerequisite exists BEFORE the point of no
   return, not after.** The first version of the ryzenadj rollback above
   computed the old package's expected cache-file path, removed the old
@@ -182,6 +209,31 @@ this file is context, not a substitute for checking current state.
   install new) until a later review round pointed it out. When one swap
   in a script gets a build-before-remove or install-before-remove fix,
   check every other swap in the same script for the same shape.
+- **A tool's own behavior can undo a script-level reordering fix -
+  check the tool's actual manual for implicit side effects before
+  trusting indirect evidence (like a file path, or what a log happened
+  to show) as proof an ordering fix is sufficient.** v0.9.3 reordered
+  `install.sh` to `dkms install` the new `ryzen_smu` version before
+  removing the old AUR package, reasoning from an unversioned-looking
+  destination path in this script's own logs that this made the two
+  independent. It didn't: `dkms install`'s own documented behavior
+  (`dkms.8`, INSTALL section) is to uninstall whatever *different*
+  version of the same module is currently active for that kernel FIRST,
+  regardless of what order the surrounding script calls things in - the
+  reviewer caught this by citing the actual manual, not more testing.
+  When a reviewer (or anyone) cites a tool's own docs against a claim,
+  read that doc section before defending or re-reasoning the claim.
+- **A bare `var="$(pipe | with | several | commands)"` assignment is NOT
+  exempt from `set -e` the way an `if`/`&&`/`||` condition is - pipefail
+  will abort the script on a "no match" grep inside it.** Hit this
+  live in v0.9.4: `old_ryzen_smu_ver="$(dkms status ... | grep ... |
+  grep ... | sed ... | head -1)"` silently aborted the whole script
+  (no error message at all) the first time there was genuinely no
+  match, because an early `grep`'s exit 1 propagated through the pipe
+  under `pipefail` into a plain assignment statement. Add `|| true` (or
+  restructure into an `if`) whenever "no match" is a valid, expected
+  outcome of a pipe assigned this way - don't assume assignments are
+  implicitly safe the way a condition's pipe would be.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`
