@@ -19,10 +19,11 @@ this file is context, not a substitute for checking current state.
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
   `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
   privileged files installed straight from the mutable checkout) has gone
-  through **six fix rounds so far** - the reviewer re-reviews fast
+  through **seven fix rounds so far** - the reviewer re-reviews fast
   (usually within a minute or two of each fix comment) and each round has
-  caught something real on re-examination, so **assume there may be a 7th
-  round pending** and check the issue before treating this as settled:
+  caught something real on re-examination, so **assume there may be an
+  8th round pending** and check the issue before treating this as
+  settled:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
     bypassing AUR entirely, added an embedded-SHA256 check to
@@ -91,17 +92,43 @@ this file is context, not a substitute for checking current state.
     timing out repeatedly during this round specifically - the same
     pre-existing environment flakiness documented below, re-confirmed
     independently (bare `pkexec echo` also timed out, unrelated to any
-    script logic) - check it passes once `pkexec` is responsive again
-    before assuming this round is fully verified end to end.
-    **Still not re-verified live from v0.9.4**: the actual
-    failure-and-rollback path itself (forcing `dkms install` of the new
-    version to fail while the old AUR package's version is genuinely
-    still registered) - the old AUR package is no longer installed on
-    this dev machine, and reinstalling it just to force that scenario
-    was already blocked once this session as resurrecting something
-    being actively retired. If a real rollback failure report ever
-    comes in, start by actually reproducing that exact scenario rather
-    than trusting this code's untested failure branch.
+    script logic) - re-ran it successfully once `pkexec` recovered
+    (confirmed in the v0.9.6 round below).
+  - **v0.9.6**: the reviewer found that simply RE-RUNNING `install.sh`
+    when `ryzen_smu/$RYZEN_SMU_VER` was already the active, working
+    module for this kernel would still `rm -rf` its source directory
+    and `dkms remove --all` its registration *before* rebuilding an
+    identical copy of itself - so a build failure partway through (a
+    kernel upgrade without matching headers yet, say) could turn a
+    previously-WORKING system into one with no module at all, and the
+    v0.9.4/v0.9.5 rollback logic would never even be reached, since it
+    only captures state right before `dkms install` - by which point
+    this exact registration was already gone. This affects anyone who
+    already has the pinned version installed from an earlier run, not
+    just a fresh install. Fixed by skipping the whole rebuild (clone,
+    verify, `rm -rf`, `dkms remove --all`, add, build, install) whenever
+    `dkms status` already shows this exact pinned version as `installed`
+    for the running kernel - true idempotency is detecting "already
+    done" and doing nothing, not redoing the work (and its risk) on
+    every re-run. Also skipped the forced `modprobe -r`+`modprobe`
+    reload in that same case, for the same reason - no need to disrupt
+    an already-fine, already-loaded module. Confirmed the skip path
+    fires correctly on this dev machine (which already has the pinned
+    version active from earlier rounds); didn't additionally re-test
+    the rebuild branch itself, since its internal code is unchanged
+    from v0.9.0-v0.9.5 (already tested multiple times before), only the
+    condition under which it now runs. Live profile-switch regression
+    confirmed clean once `pkexec` recovered from the v0.9.5 round.
+  - **Still not re-verified live, carried forward from v0.9.4**: the
+    actual failure-and-rollback path itself (forcing `dkms install` of
+    the new version to fail while an old registered version is
+    genuinely still present) - the old AUR package needed to force that
+    exact scenario is no longer installed on this dev machine, and
+    reinstalling it just to test this was already blocked once this
+    session as resurrecting something being actively retired. If a real
+    rollback failure report ever comes in, start by actually
+    reproducing that exact scenario rather than trusting this code's
+    untested failure branch.
   - One open point from v0.9.1, not fixed and maybe not fully fixable:
     `fan-setup.sh` is still *run* as root straight from the mutable
     checkout, so checksum-verifying the files it installs doesn't protect
@@ -188,7 +215,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.5/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.6/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
@@ -205,7 +232,7 @@ this file is context, not a substitute for checking current state.
   new install fails. The ryzen_smu dkms swap originally got only a clear
   error message here instead of a real rollback (reasoning that "rolling
   back" would mean rebuilding the whole old package) - a later round
-  (v0.9.5) added a real one anyway: capture whichever dkms version is
+  (v0.9.4) added a real one anyway: capture whichever dkms version is
   currently `installed` for this kernel before the new `dkms install`
   call, and `dkms install` that captured version back if the new one
   fails. Don't assume a rollback is impractical without checking whether
@@ -267,6 +294,26 @@ this file is context, not a substitute for checking current state.
   just one valid outcome, and `|| true` is correctly scoped there).
   Verified `dkms status <anything>` exits 0 even for an unregistered
   module before relying on that distinction - didn't assume it.
+- **"Idempotent" means detecting already-done and doing nothing, not
+  silently redoing the same work (and its risk) on every re-run - check
+  this for a RE-RUN on a system that already has the end state, not
+  just a fresh install.** `install.sh`'s header has claimed "safe to
+  re-run - every step is idempotent" since early rounds, but the
+  ryzen_smu rebuild step (v0.9.0-v0.9.5) always deleted the existing
+  source dir and dkms registration and rebuilt from scratch even when
+  the exact pinned version was already installed and working - true on
+  a fresh install, but a reviewer (v0.9.6) pointed out that re-running
+  on a system already migrated to the pinned version would destroy a
+  working module before an unrelated build failure (e.g. a kernel
+  upgrade without matching headers yet) could leave it with nothing,
+  and none of the rollback logic added in earlier rounds would even be
+  reached, since it only captures state right before the final install
+  step - by which point the destructive removal had already happened.
+  Fixed by checking `dkms status` for the exact pinned version against
+  the running kernel FIRST and skipping the entire rebuild (and the
+  forced module reload after it) when it's already the active one.
+  When testing a "safe to re-run" claim, test it on a system that
+  already has the target state, not only on a system that doesn't.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`

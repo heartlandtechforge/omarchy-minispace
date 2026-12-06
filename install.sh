@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.5/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.6/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.5 - check
+# Use the latest release tag, not necessarily v0.9.6 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -109,36 +109,70 @@ say "Building ryzen_smu from a pinned upstream commit, before touching any exist
 # itself the integrity check: git's content-addressing means this exact
 # string can only ever resolve to this exact source tree, unlike a
 # branch name or a short hash.
-#
-# dkms.conf below is NOT the one the upstream repo ships (its MAKE= line
-# uses a TARGET=/path-autodetection form that isn't what's actually
-# confirmed working here) - it matches the dkms.conf a since-replaced
-# AUR package used, which this exact machine already has running.
-#
-# Same build-before-remove ordering as ryzenadj above: this whole block
-# (clone, checkout, verify, dkms add/build) runs and can fail - most
-# likely `dkms build` over missing kernel headers - without ever
-# touching whatever ryzen_smu AUR package may already be installed and
-# working. Only once the build succeeds does the next section remove it.
 RYZEN_SMU_REPO="https://github.com/amkillam/ryzen_smu.git"
 RYZEN_SMU_COMMIT="d2983668300dd2a598e5a7dc40e71ce0678cc270"
 RYZEN_SMU_VER="d298366"
 
-work_dir="$(mktemp -d)"
-trap 'rm -rf "$work_dir" "$ryzenadj_work"' EXIT
-git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
-git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
-actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
-[ "$actual_commit" = "$RYZEN_SMU_COMMIT" ] \
-  || die "ryzen_smu checkout landed on $actual_commit, not the pinned $RYZEN_SMU_COMMIT - refusing to build it"
+# `dkms status` exits 0 even for a module that's never been registered
+# at all (confirmed empirically: empty output, exit 0) - a non-zero
+# exit here specifically means the query itself failed, a genuinely
+# different, unknown-state case from a confirmed-empty one. A reviewer
+# caught an earlier version of this check discarding stderr and any
+# non-zero exit together with "no match", so refuse to proceed with any
+# of the replacement logic below on an unknown state rather than assume
+# it's safe.
+dkms_smu_status="$(dkms status ryzen_smu 2>&1)" \
+  || die "dkms status query for ryzen_smu failed - refusing to proceed with an unknown prior-install state (not a confirmed-empty one). Output: $dkms_smu_status"
 
-src_dir="/usr/src/ryzen_smu-$RYZEN_SMU_VER"
-sudo rm -rf "$src_dir"
-sudo install -d -m 0755 "$src_dir"
-sudo cp "$work_dir/ryzen_smu"/LICENSE "$work_dir/ryzen_smu"/Makefile \
-  "$work_dir/ryzen_smu"/drv.c "$work_dir/ryzen_smu"/smu.c "$work_dir/ryzen_smu"/smu.h \
-  "$src_dir/"
-cat <<DKMSCONF | sudo tee "$src_dir/dkms.conf" >/dev/null
+# A reviewer found that simply RE-RUNNING this script when
+# ryzen_smu/$RYZEN_SMU_VER was already the active, working module for
+# this kernel would still delete its source directory and its dkms
+# registration below before rebuilding an identical copy of itself - so
+# a build failure partway through (e.g. a kernel upgrade without
+# matching headers yet) could turn a previously-WORKING system into one
+# with no ryzen_smu module at all, and the rollback logic further below
+# would never even be reached, since it only captures state right
+# before `dkms install` - by which point this exact same-version
+# registration is already gone (omacom/omarchy-plugin-marketplace#16994).
+# Skip the whole rebuild when this exact pinned version is already
+# installed and active: there's nothing to gain from replacing it with
+# an identical copy, and real idempotency means detecting "already
+# done" and doing nothing, not redoing the work - and the risk - every
+# single re-run.
+ryzen_smu_rebuilt=0
+if printf '%s\n' "$dkms_smu_status" \
+    | grep -F "ryzen_smu/$RYZEN_SMU_VER, $(uname -r)," | grep -q ": installed"; then
+  say "ryzen_smu/$RYZEN_SMU_VER is already installed and active for this kernel - skipping rebuild"
+else
+  ryzen_smu_rebuilt=1
+
+  # dkms.conf below is NOT the one the upstream repo ships (its MAKE=
+  # line uses a TARGET=/path-autodetection form that isn't what's
+  # actually confirmed working here) - it matches the dkms.conf a
+  # since-replaced AUR package used, which this exact machine already
+  # has running.
+  #
+  # Same build-before-remove ordering as ryzenadj above: this whole
+  # block (clone, checkout, verify, dkms add/build) runs and can fail -
+  # most likely `dkms build` over missing kernel headers - without ever
+  # touching whatever ryzen_smu AUR package may already be installed
+  # and working. Only once the build succeeds does the next section
+  # remove it.
+  work_dir="$(mktemp -d)"
+  trap 'rm -rf "$work_dir" "$ryzenadj_work"' EXIT
+  git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
+  git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
+  actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
+  [ "$actual_commit" = "$RYZEN_SMU_COMMIT" ] \
+    || die "ryzen_smu checkout landed on $actual_commit, not the pinned $RYZEN_SMU_COMMIT - refusing to build it"
+
+  src_dir="/usr/src/ryzen_smu-$RYZEN_SMU_VER"
+  sudo rm -rf "$src_dir"
+  sudo install -d -m 0755 "$src_dir"
+  sudo cp "$work_dir/ryzen_smu"/LICENSE "$work_dir/ryzen_smu"/Makefile \
+    "$work_dir/ryzen_smu"/drv.c "$work_dir/ryzen_smu"/smu.c "$work_dir/ryzen_smu"/smu.h \
+    "$src_dir/"
+  cat <<DKMSCONF | sudo tee "$src_dir/dkms.conf" >/dev/null
 PACKAGE_NAME="ryzen_smu"
 PACKAGE_VERSION="$RYZEN_SMU_VER"
 MAKE[0]="make -C \$kernel_source_dir M=\$dkms_tree/\$PACKAGE_NAME/\$PACKAGE_VERSION/build modules"
@@ -147,49 +181,46 @@ DEST_MODULE_LOCATION[0]="/kernel/drivers/ryzen_smu"
 AUTOINSTALL="yes"
 DKMSCONF
 
-if dkms status "ryzen_smu/$RYZEN_SMU_VER" 2>/dev/null | grep -q .; then
-  sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" --all 2>/dev/null || true
-fi
-sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
-sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
-  || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
-
-say "Installing the newly built ryzen_smu module"
-# `dkms install` for a module name implicitly uninstalls whatever OTHER
-# version of that same module is currently active for this kernel
-# FIRST - straight from the dkms manual: "If a different version of the
-# module is installed for that kernel, it is uninstalled first, so that
-# none of its kernel modules are left behind." A reviewer caught that
-# installing the new version before removing the old AUR *package*
-# (the previous fix) doesn't actually prevent this - dkms does its own
-# internal uninstall-then-install regardless of what order this script
-# calls things in, so a failure partway through the new install can
-# still leave the kernel with no ryzen_smu module at all. Capture
-# whatever version is currently active for this kernel first, so a
-# failed install has something to roll back to.
-# `dkms status` exits 0 even for a module that's never been registered
-# at all (confirmed: empty output, exit 0) - that's a genuinely
-# different case from the query itself failing, and the two need to be
-# told apart rather than both silently treated as "nothing to roll back
-# to". A reviewer caught that the first version of this check discarded
-# stderr and any non-zero exit from `dkms status` together, so a failed
-# query on a system that actually HAD a module installed could still
-# let the replacement proceed with no recorded rollback target.
-dkms_smu_status="$(dkms status ryzen_smu 2>&1)" \
-  || die "dkms status query for ryzen_smu failed - refusing to proceed with an unknown prior-install state (not a confirmed-empty one). Output: $dkms_smu_status"
-old_ryzen_smu_ver="$(printf '%s\n' "$dkms_smu_status" \
-  | grep ", $(uname -r)," | grep ": installed" \
-  | sed -E 's#^ryzen_smu/([^,]+),.*#\1#' | head -1)" || true
-if ! sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"; then
-  echo "warning: dkms install failed - dkms may have already uninstalled the previous version as part of this attempt; trying to restore it" >&2
-  if [ -n "$old_ryzen_smu_ver" ] && [ "$old_ryzen_smu_ver" != "$RYZEN_SMU_VER" ]; then
-    sudo dkms install "ryzen_smu/$old_ryzen_smu_ver" \
-      && echo "restored ryzen_smu/$old_ryzen_smu_ver" >&2 \
-      || echo "error: restoring ryzen_smu/$old_ryzen_smu_ver also failed - the system may have no ryzen_smu module installed. Check 'dkms status' and 'journalctl -xe'." >&2
-  else
-    echo "error: no previous ryzen_smu version was recorded to restore - the system may have no ryzen_smu module installed." >&2
+  # Safe to clear any EXISTING dkms entry for this exact version now -
+  # the check above already confirmed it's not the currently active
+  # one (if it were, we wouldn't be in this branch at all), so at worst
+  # this is a stale/partial build left over from an earlier interrupted
+  # run, not a working installation.
+  if printf '%s\n' "$dkms_smu_status" | grep -qF "ryzen_smu/$RYZEN_SMU_VER,"; then
+    sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" --all 2>/dev/null || true
   fi
-  die "failed to install the new ryzen_smu module"
+  sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
+  sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
+    || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
+
+  say "Installing the newly built ryzen_smu module"
+  # `dkms install` for a module name implicitly uninstalls whatever
+  # OTHER version of that same module is currently active for this
+  # kernel FIRST - straight from the dkms manual: "If a different
+  # version of the module is installed for that kernel, it is
+  # uninstalled first, so that none of its kernel modules are left
+  # behind." A reviewer caught that installing the new version before
+  # removing the old AUR *package* (the previous fix) doesn't actually
+  # prevent this - dkms does its own internal uninstall-then-install
+  # regardless of what order this script calls things in, so a failure
+  # partway through the new install can still leave the kernel with no
+  # ryzen_smu module at all. Capture whatever version is currently
+  # active for this kernel first, so a failed install has something to
+  # roll back to.
+  old_ryzen_smu_ver="$(printf '%s\n' "$dkms_smu_status" \
+    | grep ", $(uname -r)," | grep ": installed" \
+    | sed -E 's#^ryzen_smu/([^,]+),.*#\1#' | head -1)" || true
+  if ! sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"; then
+    echo "warning: dkms install failed - dkms may have already uninstalled the previous version as part of this attempt; trying to restore it" >&2
+    if [ -n "$old_ryzen_smu_ver" ] && [ "$old_ryzen_smu_ver" != "$RYZEN_SMU_VER" ]; then
+      sudo dkms install "ryzen_smu/$old_ryzen_smu_ver" \
+        && echo "restored ryzen_smu/$old_ryzen_smu_ver" >&2 \
+        || echo "error: restoring ryzen_smu/$old_ryzen_smu_ver also failed - the system may have no ryzen_smu module installed. Check 'dkms status' and 'journalctl -xe'." >&2
+    else
+      echo "error: no previous ryzen_smu version was recorded to restore - the system may have no ryzen_smu module installed." >&2
+    fi
+    die "failed to install the new ryzen_smu module"
+  fi
 fi
 
 say "Removing any previous ryzen_smu AUR package"
@@ -210,12 +241,17 @@ done
 
 say "Loading kernel modules (msr, ryzen_smu) and registering them at boot"
 sudo modprobe msr
-# Force a fresh load rather than trust modprobe to no-op correctly: if an
-# older build of ryzen_smu was already loaded in memory (e.g. re-running
-# this script after replacing the AUR package above), a plain `modprobe`
-# on an already-loaded module is a no-op and would silently leave the old
-# one running instead of the one just built.
-sudo modprobe -r ryzen_smu 2>/dev/null || true
+if [ "$ryzen_smu_rebuilt" -eq 1 ]; then
+  # Force a fresh load rather than trust modprobe to no-op correctly: if
+  # an older build of ryzen_smu was already loaded in memory (e.g.
+  # re-running this script after replacing the AUR package above), a
+  # plain `modprobe` on an already-loaded module is a no-op and would
+  # silently leave the old one running instead of the one just built.
+  # Skipped entirely when nothing was rebuilt above - forcing an
+  # unload+reload of a module that's already fine gains nothing and
+  # only adds a brief gap where it's not loaded at all.
+  sudo modprobe -r ryzen_smu 2>/dev/null || true
+fi
 sudo modprobe ryzen_smu
 printf 'msr\n' | sudo tee /etc/modules-load.d/minispace-msr.conf >/dev/null
 printf 'ryzen_smu\n' | sudo tee /etc/modules-load.d/minispace-ryzen_smu.conf >/dev/null

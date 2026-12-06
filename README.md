@@ -405,14 +405,14 @@ across reboots. Safe to re-run. Read it before running it, same as you would for
 script that uses `sudo`:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.5/install.sh -o /tmp/minispace-install.sh
+curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.6/install.sh -o /tmp/minispace-install.sh
 less /tmp/minispace-install.sh   # read it
 bash /tmp/minispace-install.sh
 ```
 
 That fetches the script from a tagged release rather than the `main` branch, so what
 you read in `less` is what actually runs, even if `main` has moved on by the time you
-run it. Use the latest release tag, not necessarily `v0.9.5` - check
+run it. Use the latest release tag, not necessarily `v0.9.6` - check
 [the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
 
 Or by hand:
