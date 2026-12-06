@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "heartlandtechforge.minispace",
   "name": "MiniSpace",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "author": "heartlandtechforge",
   "license": "MIT",
   "description": "Power-mode switcher and hardware dashboard, written for the Minisforum V3 tablet as an Omarchy-native alternative to the Windows-only Minisforum Space app - but most of it should work on any AMD or Intel mini PC, not just Minisforum's (see README Portability). Drives any number of user-defined TDP/refresh-rate profiles (profiles.json) via ryzenadj on AMD or RAPL on Intel, plus EPP, and shows live CPU/memory/disk/battery stats and brightness. EC fan control is the one piece that's V3-specific.",

@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.8/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.9/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.8 - check
+# Use the latest release tag, not necessarily v0.9.9 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -145,34 +145,60 @@ if printf '%s\n' "$dkms_smu_status" \
   say "ryzen_smu/$RYZEN_SMU_VER is already installed and active for this kernel - skipping rebuild"
 else
   ryzen_smu_rebuilt=1
-
-  # dkms.conf below is NOT the one the upstream repo ships (its MAKE=
-  # line uses a TARGET=/path-autodetection form that isn't what's
-  # actually confirmed working here) - it matches the dkms.conf a
-  # since-replaced AUR package used, which this exact machine already
-  # has running.
-  #
-  # Same build-before-remove ordering as ryzenadj above: this whole
-  # block (clone, checkout, verify, dkms add/build) runs and can fail -
-  # most likely `dkms build` over missing kernel headers - without ever
-  # touching whatever ryzen_smu AUR package may already be installed
-  # and working. Only once the build succeeds does the next section
-  # remove it.
-  work_dir="$(mktemp -d)"
-  trap 'rm -rf "$work_dir" "$ryzenadj_work"' EXIT
-  git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
-  git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
-  actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
-  [ "$actual_commit" = "$RYZEN_SMU_COMMIT" ] \
-    || die "ryzen_smu checkout landed on $actual_commit, not the pinned $RYZEN_SMU_COMMIT - refusing to build it"
-
   src_dir="/usr/src/ryzen_smu-$RYZEN_SMU_VER"
-  sudo rm -rf "$src_dir"
-  sudo install -d -m 0755 "$src_dir"
-  sudo cp "$work_dir/ryzen_smu"/LICENSE "$work_dir/ryzen_smu"/Makefile \
-    "$work_dir/ryzen_smu"/drv.c "$work_dir/ryzen_smu"/smu.c "$work_dir/ryzen_smu"/smu.h \
-    "$src_dir/"
-  cat <<DKMSCONF | sudo tee "$src_dir/dkms.conf" >/dev/null
+
+  # dkms registers a module/version combination ONCE, system-wide - not
+  # per-kernel the way `dkms build`/`install` are. Confirmed directly:
+  # `sudo dkms add` on an already-registered module/version fails with
+  # exit 3, "Error! DKMS tree already contains: ..." / "You cannot add
+  # the same module/version combo more than once" - no kernel qualifier
+  # in that check at all. A reviewer caught that unconditionally calling
+  # `dkms add` here aborted this whole script (under `set -e`) whenever
+  # this exact pinned version was ALREADY registered for a different
+  # (e.g. fallback) kernel, stopping setup for the running kernel
+  # entirely even though nothing was actually wrong. Only (re)populate
+  # the source tree and `dkms add` when this version has NO
+  # registration anywhere yet; otherwise reuse the existing
+  # registration and its already-verified source tree (it was
+  # populated by this exact same pinned-SHA checkout step when it WAS
+  # added, since that's the only way this script ever populates it),
+  # and just build/install for this kernel.
+  # `dkms status` formats an "added but never built for any kernel"
+  # entry differently from a per-kernel built one - "module/version:
+  # added" (no kernel, no comma) vs "module/version, kernel, arch:
+  # status" - confirmed directly with a throwaway test module, not
+  # assumed. Matched with a regex anchored to line-start, accepting
+  # either a comma or a colon right after the pinned version, so both
+  # forms are caught (and no longer/different version string sharing
+  # this one's prefix can falsely match either).
+  if printf '%s\n' "$dkms_smu_status" | grep -qE "^ryzen_smu/$RYZEN_SMU_VER[,:]"; then
+    say "ryzen_smu/$RYZEN_SMU_VER is already registered (for a different kernel) - reusing it, building only for this kernel"
+  else
+    # dkms.conf below is NOT the one the upstream repo ships (its MAKE=
+    # line uses a TARGET=/path-autodetection form that isn't what's
+    # actually confirmed working here) - it matches the dkms.conf a
+    # since-replaced AUR package used, which this exact machine already
+    # has running.
+    #
+    # Same build-before-remove ordering as ryzenadj above: this whole
+    # block (clone, checkout, verify, dkms add) runs and can fail -
+    # without ever touching whatever ryzen_smu AUR package may already
+    # be installed and working. Only once `dkms build` below succeeds
+    # does the next section remove it.
+    work_dir="$(mktemp -d)"
+    trap 'rm -rf "$work_dir" "$ryzenadj_work"' EXIT
+    git clone --quiet "$RYZEN_SMU_REPO" "$work_dir/ryzen_smu"
+    git -C "$work_dir/ryzen_smu" checkout --quiet "$RYZEN_SMU_COMMIT"
+    actual_commit="$(git -C "$work_dir/ryzen_smu" rev-parse HEAD)"
+    [ "$actual_commit" = "$RYZEN_SMU_COMMIT" ] \
+      || die "ryzen_smu checkout landed on $actual_commit, not the pinned $RYZEN_SMU_COMMIT - refusing to build it"
+
+    sudo rm -rf "$src_dir"
+    sudo install -d -m 0755 "$src_dir"
+    sudo cp "$work_dir/ryzen_smu"/LICENSE "$work_dir/ryzen_smu"/Makefile \
+      "$work_dir/ryzen_smu"/drv.c "$work_dir/ryzen_smu"/smu.c "$work_dir/ryzen_smu"/smu.h \
+      "$src_dir/"
+    cat <<DKMSCONF | sudo tee "$src_dir/dkms.conf" >/dev/null
 PACKAGE_NAME="ryzen_smu"
 PACKAGE_VERSION="$RYZEN_SMU_VER"
 MAKE[0]="make -C \$kernel_source_dir M=\$dkms_tree/\$PACKAGE_NAME/\$PACKAGE_VERSION/build modules"
@@ -181,15 +207,18 @@ DEST_MODULE_LOCATION[0]="/kernel/drivers/ryzen_smu"
 AUTOINSTALL="yes"
 DKMSCONF
 
+    sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
+  fi
+
   # Safe to clear any EXISTING dkms entry for this exact version AND
-  # THIS KERNEL now - the check above already confirmed this exact
-  # version isn't the currently active one for this kernel (if it
-  # were, we wouldn't be in this branch at all), so at worst this is a
-  # stale/partial build of THIS kernel's entry left over from an
-  # earlier interrupted run. Scoped to `-k "$(uname -r)"` specifically,
-  # NOT `--all` - a reviewer caught that `--all` removes every
-  # kernel's instance of this module/version, not just this one. On a
-  # system with an older/fallback kernel still installed and still
+  # THIS KERNEL now - the check at the top of this branch already
+  # confirmed this exact version isn't the currently active one for
+  # this kernel (if it were, we wouldn't be in this branch at all), so
+  # at worst this is a stale/partial build of THIS kernel's entry left
+  # over from an earlier interrupted run. Scoped to `-k "$(uname -r)"`
+  # specifically, NOT `--all` - a reviewer caught that `--all` removes
+  # every kernel's instance of this module/version, not just this one.
+  # On a system with an older/fallback kernel still installed and still
   # genuinely working on that version, `--all` would wipe out that
   # working registration too, before this kernel's own rebuild even
   # succeeds - so a missing header package for a freshly booted new
@@ -199,7 +228,6 @@ DKMSCONF
       | grep -qF "ryzen_smu/$RYZEN_SMU_VER, $(uname -r),"; then
     sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" -k "$(uname -r)" 2>/dev/null || true
   fi
-  sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
   sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
     || die "dkms build failed - likely missing kernel headers. Try: sudo pacman -S linux-headers (or the headers package matching your kernel), then re-run this script."
 

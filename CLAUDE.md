@@ -19,10 +19,10 @@ this file is context, not a substitute for checking current state.
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
   `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
   privileged files installed straight from the mutable checkout) has gone
-  through **eight fix rounds so far** - the reviewer re-reviews fast
+  through **nine fix rounds so far** - the reviewer re-reviews fast
   (usually within a minute or two of each fix comment) and each round has
   caught something real on re-examination, so **assume there may be a
-  9th round pending** and check the issue before treating this as
+  10th round pending** and check the issue before treating this as
   settled:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
@@ -178,6 +178,45 @@ this file is context, not a substitute for checking current state.
     confirmed via `bash -x` trace to correctly set `restart_needed=0`
     once the installed files/config genuinely match, and printed its
     new skip message on a clean re-run.
+  - **v0.9.9**: the reviewer found that the v0.9.7 fix (which correctly
+    stopped `dkms remove --all` from wiping a fallback kernel's working
+    registration) still unconditionally called `sudo dkms add
+    "ryzen_smu/$RYZEN_SMU_VER"` on a rebuild - but `dkms add` registers
+    a module/version ONCE, system-wide, not per-kernel. Confirmed this
+    directly rather than trusting the reviewer's citation blind:
+    running `dkms add` on an already-registered module/version fails
+    with exit 3, "Error! DKMS tree already contains: ..." / "You
+    cannot add the same module/version combo more than once" - no
+    kernel qualifier in that check at all. So on a system with the
+    pinned version already registered for a fallback kernel, booting a
+    new kernel that doesn't have it yet would hit this `dkms add`
+    failure and abort the whole script under `set -e`, stopping setup
+    for the running kernel entirely even though nothing was wrong.
+    Fixed by checking whether this version is registered ANYWHERE
+    (any kernel) before calling `dkms add` - only populate the source
+    tree and add it when there's no registration at all; otherwise
+    reuse the existing registration and its already-verified source
+    tree, and just build/install for the running kernel (exactly what
+    the reviewer's suggested fix described). While testing this with a
+    throwaway dummy dkms module (to avoid touching the real,
+    live-depended-on ryzen_smu registration on this dev machine),
+    found and fixed a related gap of my own before it shipped: `dkms
+    status` formats a module/version that's been added but never built
+    for ANY kernel differently from a per-kernel built line -
+    `module/version: added` (no kernel, no comma) vs `module/version,
+    kernel, arch: status` - confirmed empirically, not assumed. The
+    first version of this fix's "is it registered anywhere" check only
+    matched the comma form, so it would have missed an added-but-
+    never-built entry and tried to re-add it anyway, hitting the exact
+    same failure this fix was meant to prevent. Fixed by matching
+    either terminator (`^ryzen_smu/$RYZEN_SMU_VER[,:]`), anchored to
+    line-start so a different, longer version sharing this one's
+    prefix can't false-positive. Verified all four cases (per-kernel
+    built elsewhere, added-only elsewhere, not registered at all, a
+    different version sharing the prefix) with simulated `dkms status`
+    output before trusting it. Re-ran the full install.sh live; still
+    correctly takes the no-op skip path on this already-migrated,
+    single-kernel dev machine.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
@@ -274,7 +313,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.8/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.9/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
@@ -393,6 +432,33 @@ this file is context, not a substitute for checking current state.
   a simulated multi-kernel `dkms status` string, since this dev
   machine only has one kernel installed and the real scenario can't be
   reproduced live here.
+- **A tool's own registration/scoping model may differ between
+  operations that look parallel (`add` vs `build`/`install`) - check
+  each one's actual scope separately, don't assume they all share the
+  same granularity.** `dkms build`/`install` are per-kernel; `dkms
+  add` is NOT - it registers a module/version once, system-wide.
+  v0.9.7 fixed the per-kernel `remove` scoping but left `dkms add`
+  unconditional, so it still failed outright (exit 3, "DKMS tree
+  already contains...") whenever the pinned version was already
+  registered for a different kernel - a reviewer (v0.9.9) caught this.
+  Confirmed the exact failure directly (`sudo dkms add` on an
+  already-registered module/version on this real machine, non
+  -destructive to test) rather than trusting the citation blind.
+  Fixed by checking whether the version is registered anywhere before
+  calling `add`, reusing the existing registration otherwise. While
+  testing THIS fix, found `dkms status` formats an "added but never
+  built for any kernel" entry differently from a per-kernel built one
+  (`module/version: added`, no comma, vs `module/version, kernel,
+  arch: status`) - confirmed with a throwaway dummy dkms module
+  (`dkms add dummy/1.0` then `dkms status dummy`) rather than assumed,
+  specifically to avoid testing against the real, live-depended-on
+  ryzen_smu registration on this dev machine. The first version of
+  the new check only matched the comma form and would have missed
+  this case. When verifying one dkms operation's output format,
+  checking it against a throwaway module of the same kind is safer
+  than experimenting against a module this machine actually depends
+  on - and check EVERY status line format dkms can produce for that
+  query, not just the one already seen in this session's prior tests.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`
