@@ -238,14 +238,13 @@ this file is context, not a substitute for checking current state.
     `safePreviewSrc()` in `assets/js/plugin.js`, which does accept an
     arbitrary `https:` URL, not just the marketplace's own
     `assets/img/plugins/...` path) - it is NOT scraped from the README's
-    markdown/images at all. Our catalog entry (fetched directly) has no
+    markdown/images at all. Our catalog entry (fetched directly) had no
     `previewImage` key; 6402/7437 other listed plugins do, all pointing at
-    `assets/img/plugins/...` (marketplace-hosted, not the plugin's own
-    repo) - so this is something the marketplace's own tooling/reviewers
-    populate, not something a plugin's README can set by itself. Screenshot
-    stays in the README (useful on GitHub regardless), but don't expect it
-    on the listing page without a separate submission step - come back to
-    this if/when that mechanism is understood.
+    `assets/img/plugins/...` (marketplace-hosted copies, resized by the
+    marketplace's own build). **Corrected same day, below (v0.9.11)**: this
+    first pass wrongly concluded it wasn't plugin-repo-settable at all -
+    checked the marketplace's actual `scripts/build-catalog.mjs` and found
+    it is, just not from the README.
     While fetching our own `catalog.json` entry to check the above, noticed
     `"omarchyCompat": {"status": "needs-fixes", "issues":
     ["qt612-unqualified-color"]}` - a real, previously-unnoticed finding,
@@ -267,6 +266,39 @@ this file is context, not a substitute for checking current state.
     with `omarchy plugin validate .` (exit 0) and `omarchy agent look
     plugin .` (screenshotted the live widget, "Balanced" label rendering
     correctly, no QML errors reported).
+  - **v0.9.11 (self-initiated - the user pointed out other plugins have
+    listing pictures, prompting a second, more careful look instead of
+    trusting the v0.9.10 conclusion)**: read the marketplace's actual
+    `scripts/build-catalog.mjs` (via `gh search code`/`curl` on its raw
+    source, not just its client-side JS) rather than stop at the first
+    plausible-looking answer. Found `previewPathFor(source, context)`
+    checks, in order: (1) an explicit `source.previewPath` override, (2) an
+    explicit `source.previewImage` - a `raw.githubusercontent.com` URL that
+    must point into the listed repo itself, (3) **auto-discovery**: any
+    root-level (not in a subfolder) file matching
+    `/^preview\.(?:png|jpe?g|webp|avif)$/i` in the plugin's own repo tree.
+    (1) and (2) are marketplace-side config this plugin doesn't have access
+    to; (3) is exactly the one a plugin's own repo controls - and our
+    screenshot was at `screenshots/panel.png`, which matches none of these
+    (wrong name, wrong location). The marketplace then downloads that file,
+    validates it (PNG/JPEG/WebP/AVIF, ≤40M pixels), and generates its own
+    resized `-card.webp`/`-detail.webp` copies under `assets/img/plugins/`
+    - explaining why every other plugin's `previewImage` pointed at a
+    marketplace-hosted path rather than the plugin's own repo: that's the
+    marketplace's own processed OUTPUT, not necessarily what the plugin
+    submitted as input. Fixed by moving `screenshots/panel.png` to
+    `preview.png` at the repo root (and pointing README's image reference
+    at the new path) - no version bump, since this changes nothing about
+    the plugin's actual installed behavior, same as the v0.9.10-adjacent
+    screenshot-add commit. **Not yet confirmed working** - the catalog
+    snapshot checked was already slightly stale relative to the live repo
+    (showed `v0.9.9`/`67bd97c3b...` state after `v0.9.10` had already been
+    pushed), so catalog refresh isn't triggered on every push; check
+    `https://plugins.omarchy.org/catalog.json` for a
+    `heartlandtechforge.minispace` entry with a `previewImage` after the
+    next refresh, whenever that is, before calling this confirmed. If it
+    doesn't appear after a reasonable wait, re-check this reasoning rather
+    than assume the mechanism is understood correctly.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
@@ -316,6 +348,18 @@ this file is context, not a substitute for checking current state.
 
 ## Established patterns - follow these, don't re-derive them
 
+- **When a conclusion about external tooling rests on reading its
+  client-side JS/UI only, say so and treat it as provisional - the real
+  answer is usually in server-side/build code, not the browser-visible
+  layer.** v0.9.10 concluded (from `plugin.js` alone) that the marketplace
+  listing's preview image "isn't something a plugin's README can set by
+  itself" - wrong, corrected the same day in v0.9.11 by reading
+  `scripts/build-catalog.mjs`, the actual ingestion code, which turned out
+  to auto-discover a root-level `preview.*` file in the plugin's own repo.
+  The user pointed out the discrepancy (other plugins visibly have
+  pictures) rather than this being caught independently - a reminder to
+  keep checking rather than stop at the first plausible-sounding answer,
+  especially one built from only one layer of a multi-layer system.
 - **Qualify `qs.Commons` identifiers that collide with a Qt 6.12 built-in
   type, without un-qualifying the rest.** `Color` is the one that collides
   (Qt 6.12 ships its own `Color` type) - the marketplace's static compat
