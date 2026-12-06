@@ -19,9 +19,9 @@ this file is context, not a substitute for checking current state.
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
   `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
   privileged files installed straight from the mutable checkout) has gone
-  through **five fix rounds so far** - the reviewer re-reviews fast
+  through **six fix rounds so far** - the reviewer re-reviews fast
   (usually within a minute or two of each fix comment) and each round has
-  caught something real on re-examination, so **assume there may be a 6th
+  caught something real on re-examination, so **assume there may be a 7th
   round pending** and check the issue before treating this as settled:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
@@ -71,19 +71,37 @@ this file is context, not a substitute for checking current state.
     there's genuinely no match (the normal case right after this script's
     own `dkms remove --all` of a stale same-version entry), `grep`'s
     exit 1 propagated through the whole pipe and silently aborted the
-    script. Needed `|| true` on the assignment. Re-tested the full
-    install.sh and a live profile-switch after the fix; both clean
-    (one `pkexec` timeout during testing, retried and passed - the same
-    pre-existing environment flakiness noted below, not a regression).
-    **Still not re-verified live**: the actual failure-and-rollback path
-    itself (forcing `dkms install` of the new version to fail while the
-    old AUR package's version is genuinely still registered) - the old
-    AUR package is no longer installed on this dev machine, and
-    reinstalling it just to force that scenario was already blocked once
-    this session as resurrecting something being actively retired. If a
-    real rollback failure report ever comes in, start by actually
-    reproducing that exact scenario rather than trusting this code's
-    untested failure branch.
+    script. Needed `|| true` on the assignment.
+  - **v0.9.5**: the reviewer caught that the v0.9.4 `|| true` fix was too
+    blunt - it discarded `dkms status`'s own stderr and any non-zero
+    exit together with the (separately legitimate) "no match" case, so
+    a genuinely FAILED status query would silently look identical to a
+    confirmed-empty one, and the replacement would proceed with no
+    recorded rollback target even though a module might really already
+    be installed. Confirmed empirically that `dkms status <anything>`
+    exits 0 even for a module that was never registered at all (that's
+    the expected "confirmed empty" case) - so a non-zero exit from that
+    call specifically means the query itself broke, a genuinely
+    different, unknown-state case. Split into two checks: the raw
+    `dkms status` call now `die`s immediately if it fails (unknown
+    prior state, refuse to proceed), and only the subsequent
+    already-validated-output parsing (where "no match" is a legitimate,
+    confirmed-empty result) keeps `|| true`. Re-tested the full
+    install.sh; clean. Live profile-switch regression hit `pkexec`
+    timing out repeatedly during this round specifically - the same
+    pre-existing environment flakiness documented below, re-confirmed
+    independently (bare `pkexec echo` also timed out, unrelated to any
+    script logic) - check it passes once `pkexec` is responsive again
+    before assuming this round is fully verified end to end.
+    **Still not re-verified live from v0.9.4**: the actual
+    failure-and-rollback path itself (forcing `dkms install` of the new
+    version to fail while the old AUR package's version is genuinely
+    still registered) - the old AUR package is no longer installed on
+    this dev machine, and reinstalling it just to force that scenario
+    was already blocked once this session as resurrecting something
+    being actively retired. If a real rollback failure report ever
+    comes in, start by actually reproducing that exact scenario rather
+    than trusting this code's untested failure branch.
   - One open point from v0.9.1, not fixed and maybe not fully fixable:
     `fan-setup.sh` is still *run* as root straight from the mutable
     checkout, so checksum-verifying the files it installs doesn't protect
@@ -170,7 +188,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.4/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.5/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
@@ -187,7 +205,7 @@ this file is context, not a substitute for checking current state.
   new install fails. The ryzen_smu dkms swap originally got only a clear
   error message here instead of a real rollback (reasoning that "rolling
   back" would mean rebuilding the whole old package) - a later round
-  (v0.9.4) added a real one anyway: capture whichever dkms version is
+  (v0.9.5) added a real one anyway: capture whichever dkms version is
   currently `installed` for this kernel before the new `dkms install`
   call, and `dkms install` that captured version back if the new one
   fails. Don't assume a rollback is impractical without checking whether
@@ -234,6 +252,21 @@ this file is context, not a substitute for checking current state.
   restructure into an `if`) whenever "no match" is a valid, expected
   outcome of a pipe assigned this way - don't assume assignments are
   implicitly safe the way a condition's pipe would be.
+- **A blanket `|| true` can hide a REAL failure, not just the benign
+  "no match" case it was added for - check whether the command it's
+  attached to can fail for more than one reason before reaching for it.**
+  The v0.9.4 fix above used `2>/dev/null ... || true` on the whole
+  `dkms status | grep | grep | sed` pipe, which correctly tolerated "no
+  match" but ALSO silently swallowed a genuine failure of `dkms status`
+  itself - the reviewer caught that this meant a real query failure and
+  a confirmed-empty result were indistinguishable, so replacement could
+  proceed with no recorded rollback target even when a module actually
+  was installed. Fixed in v0.9.5 by splitting the command that can
+  genuinely fail (the raw `dkms status` call - `die` on non-zero) from
+  the parsing of its now-trusted output (where "no match" really is
+  just one valid outcome, and `|| true` is correctly scoped there).
+  Verified `dkms status <anything>` exits 0 even for an unregistered
+  module before relying on that distinction - didn't assume it.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`

@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.4/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.5/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.4 - check
+# Use the latest release tag, not necessarily v0.9.5 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -167,7 +167,17 @@ say "Installing the newly built ryzen_smu module"
 # still leave the kernel with no ryzen_smu module at all. Capture
 # whatever version is currently active for this kernel first, so a
 # failed install has something to roll back to.
-old_ryzen_smu_ver="$(dkms status ryzen_smu 2>/dev/null \
+# `dkms status` exits 0 even for a module that's never been registered
+# at all (confirmed: empty output, exit 0) - that's a genuinely
+# different case from the query itself failing, and the two need to be
+# told apart rather than both silently treated as "nothing to roll back
+# to". A reviewer caught that the first version of this check discarded
+# stderr and any non-zero exit from `dkms status` together, so a failed
+# query on a system that actually HAD a module installed could still
+# let the replacement proceed with no recorded rollback target.
+dkms_smu_status="$(dkms status ryzen_smu 2>&1)" \
+  || die "dkms status query for ryzen_smu failed - refusing to proceed with an unknown prior-install state (not a confirmed-empty one). Output: $dkms_smu_status"
+old_ryzen_smu_ver="$(printf '%s\n' "$dkms_smu_status" \
   | grep ", $(uname -r)," | grep ": installed" \
   | sed -E 's#^ryzen_smu/([^,]+),.*#\1#' | head -1)" || true
 if ! sudo dkms install "ryzen_smu/$RYZEN_SMU_VER"; then
