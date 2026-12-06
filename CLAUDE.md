@@ -19,10 +19,10 @@ this file is context, not a substitute for checking current state.
   the High/Medium ones directly in `minispace-mode.sh` were fixed in
   `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
   privileged files installed straight from the mutable checkout) has gone
-  through **seven fix rounds so far** - the reviewer re-reviews fast
+  through **eight fix rounds so far** - the reviewer re-reviews fast
   (usually within a minute or two of each fix comment) and each round has
-  caught something real on re-examination, so **assume there may be an
-  8th round pending** and check the issue before treating this as
+  caught something real on re-examination, so **assume there may be a
+  9th round pending** and check the issue before treating this as
   settled:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
@@ -119,6 +119,38 @@ this file is context, not a substitute for checking current state.
     from v0.9.0-v0.9.5 (already tested multiple times before), only the
     condition under which it now runs. Live profile-switch regression
     confirmed clean once `pkexec` recovered from the v0.9.5 round.
+  - **v0.9.7**: the reviewer caught that the "clear any existing dkms
+    entry for this version" step the v0.9.6 skip-check still falls
+    through to on a rebuild used `dkms remove "ryzen_smu/$RYZEN_SMU_VER"
+    --all` - and `--all` removes that module/version combination for
+    *every* kernel it's registered against, not just the one being
+    rebuilt. On a system with an older or fallback kernel still
+    installed and still genuinely working on this pinned version, that
+    `--all` would wipe out the OLDER kernel's working registration too,
+    purely as a side effect of rebuilding for the newly-booted kernel -
+    so a missing header package for the new kernel could then leave
+    *neither* kernel with the module on disk, even though the older
+    one had done nothing wrong. Confirmed via `dkms --help`/`man dkms`
+    that `remove` takes a `-k <kernel>` option to scope the removal to
+    one specific kernel, instead of `--all` - used that instead, and
+    also scoped the "is there something stale to clear" check itself
+    to the current kernel's own line (previously it matched on module
+    name and version alone, so it could trigger `--all` based on
+    nothing but a *different* kernel's entry existing). The shared
+    `/usr/src/ryzen_smu-$RYZEN_SMU_VER` source directory recreated
+    earlier in this branch was double-checked and found NOT to be a
+    similar risk: DKMS keeps each kernel's actual built/installed `.ko`
+    files elsewhere (`/var/lib/dkms/.../  <kernel>/...` and
+    `/usr/lib/modules/<kernel>/...`), and the pinned-by-SHA source this
+    script writes there is always byte-identical to what was there
+    before, so recreating it doesn't affect any kernel's already-built
+    output. Verified the fix with a simulated multi-kernel `dkms
+    status` output (this dev machine only has one kernel installed, so
+    the real scenario can't be reproduced live here) - confirmed the
+    old code would have triggered `--all` from only another kernel's
+    entry existing, and the fixed code does not. Re-ran the full
+    install.sh live on this single-kernel machine; unaffected, still
+    takes the v0.9.6 skip-rebuild path correctly.
   - **Still not re-verified live, carried forward from v0.9.4**: the
     actual failure-and-rollback path itself (forcing `dkms install` of
     the new version to fail while an old registered version is
@@ -215,7 +247,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.6/install.sh`) so what a user
+  a tagged release path (currently `.../v0.9.7/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.
@@ -314,6 +346,26 @@ this file is context, not a substitute for checking current state.
   forced module reload after it) when it's already the active one.
   When testing a "safe to re-run" claim, test it on a system that
   already has the target state, not only on a system that doesn't.
+- **A tool's "remove everything matching this" flag (`--all`, `-A`, bare
+  wildcard) is scoped to whatever the tool considers "all instances" -
+  check what that actually spans before using it to clean up "the one
+  I mean".** The v0.9.6 skip-rebuild check called `dkms remove
+  "ryzen_smu/$RYZEN_SMU_VER" --all` to clear a stale same-kernel entry
+  before rebuilding - but `--all` in dkms means *every kernel this
+  module/version is registered against*, not just the current one. On
+  a system with an older/fallback kernel still installed and still
+  genuinely working on this version, that single call would silently
+  remove ITS working registration too - a reviewer (v0.9.7) caught
+  this before it shipped against a real multi-kernel system. Checked
+  `dkms --help`/`man dkms` and found `remove` takes `-k <kernel>` to
+  scope to one kernel specifically - used that instead of `--all`, and
+  fixed the "is there something to clear" check itself to filter on
+  the current kernel's own line too (it had been matching on module
+  name and version alone, so a *different* kernel's entry existing was
+  enough to trigger the broad removal). Verified the distinction with
+  a simulated multi-kernel `dkms status` string, since this dev
+  machine only has one kernel installed and the real scenario can't be
+  reproduced live here.
 - **Check, then use the SAME bytes - never re-open a mutable path a second
   time after checking it.** `fan-setup.sh` originally verified
   `$HERE/minispace-fand.py`'s checksum, then separately re-read `$HERE/...`

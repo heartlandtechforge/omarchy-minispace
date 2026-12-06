@@ -3,11 +3,11 @@
 # piped straight into bash, and not from the mutable `main` branch, so what
 # you read is what actually runs:
 #
-#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.6/install.sh -o /tmp/minispace-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.7/install.sh -o /tmp/minispace-install.sh
 #   less /tmp/minispace-install.sh
 #   bash /tmp/minispace-install.sh
 #
-# Use the latest release tag, not necessarily v0.9.6 - check
+# Use the latest release tag, not necessarily v0.9.7 - check
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
@@ -181,13 +181,23 @@ DEST_MODULE_LOCATION[0]="/kernel/drivers/ryzen_smu"
 AUTOINSTALL="yes"
 DKMSCONF
 
-  # Safe to clear any EXISTING dkms entry for this exact version now -
-  # the check above already confirmed it's not the currently active
-  # one (if it were, we wouldn't be in this branch at all), so at worst
-  # this is a stale/partial build left over from an earlier interrupted
-  # run, not a working installation.
-  if printf '%s\n' "$dkms_smu_status" | grep -qF "ryzen_smu/$RYZEN_SMU_VER,"; then
-    sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" --all 2>/dev/null || true
+  # Safe to clear any EXISTING dkms entry for this exact version AND
+  # THIS KERNEL now - the check above already confirmed this exact
+  # version isn't the currently active one for this kernel (if it
+  # were, we wouldn't be in this branch at all), so at worst this is a
+  # stale/partial build of THIS kernel's entry left over from an
+  # earlier interrupted run. Scoped to `-k "$(uname -r)"` specifically,
+  # NOT `--all` - a reviewer caught that `--all` removes every
+  # kernel's instance of this module/version, not just this one. On a
+  # system with an older/fallback kernel still installed and still
+  # genuinely working on that version, `--all` would wipe out that
+  # working registration too, before this kernel's own rebuild even
+  # succeeds - so a missing header package for a freshly booted new
+  # kernel could leave NEITHER kernel with the module on disk, when
+  # the older one had done nothing wrong at all.
+  if printf '%s\n' "$dkms_smu_status" \
+      | grep -qF "ryzen_smu/$RYZEN_SMU_VER, $(uname -r),"; then
+    sudo dkms remove "ryzen_smu/$RYZEN_SMU_VER" -k "$(uname -r)" 2>/dev/null || true
   fi
   sudo dkms add "ryzen_smu/$RYZEN_SMU_VER"
   sudo dkms build "ryzen_smu/$RYZEN_SMU_VER" \
