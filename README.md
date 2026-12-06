@@ -17,6 +17,109 @@ Portability below for the real breakdown of what generalizes and what
 doesn't, and Known gaps for what's asked for but not yet verified on other
 hardware (a V3SE, an Intel chip).
 
+## Install
+
+`install.sh` installs every dependency and adds the plugin in one pass - official-repo
+packages, `ryzenadj` from a stable checksummed AUR release, `ryzen_smu` built from one
+pinned upstream commit (see below - not an AUR package at all, and not the mutable
+`-git` forks older versions of this script used), kernel module load + persistence
+across reboots. Safe to re-run.
+
+**Quick install**, if you're fine trusting this script sight-unseen (it needs `sudo`
+and builds a kernel module, so know what that means for your system):
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh)
+```
+
+**Recommended: read it first.** Same script, but fetched to a file so you can look it
+over before anything runs - worth doing for anything that uses `sudo`, the same as you
+would for any other installer:
+
+```
+curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh -o /tmp/minispace-install.sh
+less /tmp/minispace-install.sh   # read it
+bash /tmp/minispace-install.sh
+```
+
+Both fetch the script from a tagged release rather than the `main` branch, so what you
+run (or read in `less`) is guaranteed to be what actually runs, even if `main` has
+moved on by the time you run it. Use the latest release tag, not necessarily
+`v0.9.10` - check
+[the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
+
+Or by hand:
+
+1. Dependencies: `ryzenadj` (AUR, stable release package - not `ryzenadj-git`),
+   `ryzen_smu` (built from a pinned upstream commit via DKMS - see below),
+   `brightnessctl`, `jq` (reads `profiles.json` and talks to `hyprctl`).
+   `pacman -S brightnessctl jq` / install `ryzenadj` from the AUR / build `ryzen_smu`
+   per the steps in `install.sh`.
+2. `modprobe msr ryzen_smu` (and add both to `/etc/modules-load.d/` to persist them
+   across reboots).
+3. `omarchy plugin add <this repo's git URL> --enable` (push this folder to a git repo
+   first - that's the entire Omarchy distribution mechanism, no build step).
+4. Switching profiles calls `pkexec ryzenadj ...` once per switch, so a polkit prompt
+   appears the first time (or every time, depending on your agent's caching). To make
+   switches passwordless, either:
+   - `sudo setcap cap_sys_rawio+ep "$(command -v ryzenadj)"` (simplest), or
+   - add a scoped polkit rule for `pkexec` + the exact `ryzenadj` path.
+5. Optional, V3 only: `sudo fan/minispace-fan-setup.sh install` for fan RPM and the
+   Quiet / Balanced / Max fan buttons (see Fan). That script verifies the two files it
+   installs as root against a pinned checksum before touching anything privileged.
+
+### Why `ryzen_smu` is a real dependency, not an optional nice-to-have
+
+Without it, `ryzenadj` falls back to reading raw `/dev/mem` directly - which current
+kernels block outright (`CONFIG_STRICT_DEVMEM=y` / `CONFIG_IO_STRICT_DEVMEM=y`, true on
+Omarchy's kernel, independent of Secure Boot/lockdown state). Writes to set a profile's
+TDP still go through and silently appear to work; `ryzenadj -i` just can't read
+anything back, so there's no way to confirm a profile actually applied, and the panel
+can never show real wattage.
+
+There's no stable, versioned AUR package for it - only `-git` forks that track
+whatever a maintainer's upstream HEAD happened to be at build time, which is exactly
+the unpinned-kernel-module problem a marketplace security reviewer flagged
+(omacom/omarchy-plugin-marketplace#16994). `install.sh` bypasses AUR for this one
+package: it clones [amkillam/ryzen_smu](https://github.com/amkillam/ryzen_smu), checks
+out one specific full commit SHA, verifies the checkout actually landed on that exact
+commit, and only then builds and installs it via DKMS. A full SHA is itself the
+integrity check - git's content-addressing means that string can only ever resolve to
+that one source tree, unlike a branch or tag name someone could move. (Earlier
+versions of this script used a `ryzen_smu-dkms-git` AUR package and warned about a
+second, incompatible fork, `ryzen_smu_vermeer_phoenix-git` - that whole trap no longer
+applies, since neither fork is used anymore.) If `sudo ryzenadj -i` doesn't print
+"detected compatible ryzen_smu kernel module" as its first line after installing,
+something's wrong - a fresh module load occasionally takes a few seconds for its sysfs
+attributes to settle, so `install.sh` retries that check for up to ~12s before warning.
+
+### Remove
+
+```
+omarchy plugin remove heartlandtechforge.minispace
+```
+
+That removes the plugin itself; it doesn't touch what it installed outside the plugin
+folder. If you ran the optional fan service (step 5 above), remove it *first* - it's a
+root systemd service, not something `omarchy plugin remove` knows about, so do this
+before removing the plugin folder out from under it:
+
+```
+cd ~/.config/omarchy/plugins/heartlandtechforge.minispace
+sudo ./fan/minispace-fan-setup.sh uninstall
+```
+
+This stops and disables `minispace-fand.service`, and removes
+`/usr/local/lib/minispace`, `/etc/minispace`, and the `ec_sys` module-load config it
+added.
+
+The `ryzenadj` AUR package, the `ryzen_smu` DKMS module `install.sh` builds directly
+(not an AUR package - see above), and official-repo packages (`jq`, `brightnessctl`)
+are left in place - they're general system packages, not plugin files, and removing
+them isn't part of removing the plugin. Uninstall them yourself if you want them gone
+too: `yay -R ryzenadj`, `sudo dkms remove ryzen_smu/d298366 --all && sudo rm -rf
+/usr/src/ryzen_smu-d298366`, `sudo pacman -R jq brightnessctl`.
+
 ## What Minisforum Space actually does (and how this maps)
 
 Inspecting `C:\Program Files\Minisforum Space\resources\assets\dll\minisforum.h`
@@ -398,109 +501,6 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
   file), with no network and no access to home directories.
 - It refuses to run on anything but a Minisforum V3 (DMI check): other models may use a
   different EC command set, and guessing at EC commands is how you brick a fan controller.
-
-## Install
-
-`install.sh` installs every dependency and adds the plugin in one pass - official-repo
-packages, `ryzenadj` from a stable checksummed AUR release, `ryzen_smu` built from one
-pinned upstream commit (see below - not an AUR package at all, and not the mutable
-`-git` forks older versions of this script used), kernel module load + persistence
-across reboots. Safe to re-run.
-
-**Quick install**, if you're fine trusting this script sight-unseen (it needs `sudo`
-and builds a kernel module, so know what that means for your system):
-
-```
-bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh)
-```
-
-**Recommended: read it first.** Same script, but fetched to a file so you can look it
-over before anything runs - worth doing for anything that uses `sudo`, the same as you
-would for any other installer:
-
-```
-curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh -o /tmp/minispace-install.sh
-less /tmp/minispace-install.sh   # read it
-bash /tmp/minispace-install.sh
-```
-
-Both fetch the script from a tagged release rather than the `main` branch, so what you
-run (or read in `less`) is guaranteed to be what actually runs, even if `main` has
-moved on by the time you run it. Use the latest release tag, not necessarily
-`v0.9.10` - check
-[the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
-
-Or by hand:
-
-1. Dependencies: `ryzenadj` (AUR, stable release package - not `ryzenadj-git`),
-   `ryzen_smu` (built from a pinned upstream commit via DKMS - see below),
-   `brightnessctl`, `jq` (reads `profiles.json` and talks to `hyprctl`).
-   `pacman -S brightnessctl jq` / install `ryzenadj` from the AUR / build `ryzen_smu`
-   per the steps in `install.sh`.
-2. `modprobe msr ryzen_smu` (and add both to `/etc/modules-load.d/` to persist them
-   across reboots).
-3. `omarchy plugin add <this repo's git URL> --enable` (push this folder to a git repo
-   first - that's the entire Omarchy distribution mechanism, no build step).
-4. Switching profiles calls `pkexec ryzenadj ...` once per switch, so a polkit prompt
-   appears the first time (or every time, depending on your agent's caching). To make
-   switches passwordless, either:
-   - `sudo setcap cap_sys_rawio+ep "$(command -v ryzenadj)"` (simplest), or
-   - add a scoped polkit rule for `pkexec` + the exact `ryzenadj` path.
-5. Optional, V3 only: `sudo fan/minispace-fan-setup.sh install` for fan RPM and the
-   Quiet / Balanced / Max fan buttons (see Fan). That script verifies the two files it
-   installs as root against a pinned checksum before touching anything privileged.
-
-### Why `ryzen_smu` is a real dependency, not an optional nice-to-have
-
-Without it, `ryzenadj` falls back to reading raw `/dev/mem` directly - which current
-kernels block outright (`CONFIG_STRICT_DEVMEM=y` / `CONFIG_IO_STRICT_DEVMEM=y`, true on
-Omarchy's kernel, independent of Secure Boot/lockdown state). Writes to set a profile's
-TDP still go through and silently appear to work; `ryzenadj -i` just can't read
-anything back, so there's no way to confirm a profile actually applied, and the panel
-can never show real wattage.
-
-There's no stable, versioned AUR package for it - only `-git` forks that track
-whatever a maintainer's upstream HEAD happened to be at build time, which is exactly
-the unpinned-kernel-module problem a marketplace security reviewer flagged
-(omacom/omarchy-plugin-marketplace#16994). `install.sh` bypasses AUR for this one
-package: it clones [amkillam/ryzen_smu](https://github.com/amkillam/ryzen_smu), checks
-out one specific full commit SHA, verifies the checkout actually landed on that exact
-commit, and only then builds and installs it via DKMS. A full SHA is itself the
-integrity check - git's content-addressing means that string can only ever resolve to
-that one source tree, unlike a branch or tag name someone could move. (Earlier
-versions of this script used a `ryzen_smu-dkms-git` AUR package and warned about a
-second, incompatible fork, `ryzen_smu_vermeer_phoenix-git` - that whole trap no longer
-applies, since neither fork is used anymore.) If `sudo ryzenadj -i` doesn't print
-"detected compatible ryzen_smu kernel module" as its first line after installing,
-something's wrong - a fresh module load occasionally takes a few seconds for its sysfs
-attributes to settle, so `install.sh` retries that check for up to ~12s before warning.
-
-### Remove
-
-```
-omarchy plugin remove heartlandtechforge.minispace
-```
-
-That removes the plugin itself; it doesn't touch what it installed outside the plugin
-folder. If you ran the optional fan service (step 5 above), remove it *first* - it's a
-root systemd service, not something `omarchy plugin remove` knows about, so do this
-before removing the plugin folder out from under it:
-
-```
-cd ~/.config/omarchy/plugins/heartlandtechforge.minispace
-sudo ./fan/minispace-fan-setup.sh uninstall
-```
-
-This stops and disables `minispace-fand.service`, and removes
-`/usr/local/lib/minispace`, `/etc/minispace`, and the `ec_sys` module-load config it
-added.
-
-The `ryzenadj` AUR package, the `ryzen_smu` DKMS module `install.sh` builds directly
-(not an AUR package - see above), and official-repo packages (`jq`, `brightnessctl`)
-are left in place - they're general system packages, not plugin files, and removing
-them isn't part of removing the plugin. Uninstall them yourself if you want them gone
-too: `yay -R ryzenadj`, `sudo dkms remove ryzen_smu/d298366 --all && sudo rm -rf
-/usr/src/ryzen_smu-d298366`, `sudo pacman -R jq brightnessctl`.
 
 ## Known gaps / things to check on real hardware
 
