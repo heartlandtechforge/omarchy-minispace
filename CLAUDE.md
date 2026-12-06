@@ -11,19 +11,28 @@ this file is context, not a substitute for checking current state.
 
 ## Current status
 
-- **Marketplace submission open**: omacom/omarchy-plugin-marketplace#16994.
-  Labels so far: `validated`, `needs-fixes`, `security-review-required`.
-  Automated validation passed; automated security baseline came back
-  `review-required` (expected - pkexec, AUR installs, service file). A human
-  reviewer (`HANCORE-linux`) found real issues against commit `b19504c`;
-  the High/Medium ones directly in `minispace-mode.sh` were fixed in
-  `775311d`. The pinning finding (unpinned AUR/kernel-module installs,
-  privileged files installed straight from the mutable checkout) has gone
-  through **nine fix rounds so far** - the reviewer re-reviews fast
-  (usually within a minute or two of each fix comment) and each round has
-  caught something real on re-examination, so **assume there may be a
-  10th round pending** and check the issue before treating this as
-  settled:
+- **Published and approved**: omacom/omarchy-plugin-marketplace#16994.
+  Live at https://omarchyplugins.com/plugin.html?id=heartlandtechforge.minispace.
+  Final labels: `submission`, `validated`, `listed`, `manual-setup`,
+  `security-review-required`, `approved-and-verified`. Verification method
+  `maintainer-reviewed` - the bot's own note: "Verification applies only to
+  the exact marketplace snapshot and is not a security audit," so don't
+  treat this as a blanket all-clear for every future change, just for what
+  actually shipped at `v0.9.9`. Automated validation passed on first try;
+  automated security baseline came back `review-required` (expected -
+  pkexec, AUR installs, service file), which routed to a human reviewer
+  (`HANCORE-linux`). That reviewer found real issues against commit
+  `b19504c` first (High/Medium ones directly in `minispace-mode.sh`, fixed
+  in `775311d`), then the pinning finding (unpinned AUR/kernel-module
+  installs, privileged files installed straight from the mutable checkout)
+  went through **nine more fix rounds**, each catching something real on
+  re-examination - the history below is kept in full because the lessons
+  in it (and in "Established patterns" further down) generalize well
+  beyond this one submission, to any script here that does a privileged
+  install/replace/multi-instance operation in the future. Don't assume a
+  new change in this area is safe just because this history exists -
+  re-derive from the actual current code and the actual tool's documented
+  behavior, the same way each round below did:
   - **v0.9.0**: pinned `ryzenadj` to the stable AUR package (not `-git`),
     built `ryzen_smu` from one SHA-verified upstream commit via DKMS
     bypassing AUR entirely, added an embedded-SHA256 check to
@@ -234,8 +243,9 @@ this file is context, not a substitute for checking current state.
     the same trust boundary the whole plugin already has (`omarchy plugin
     add` itself warns plugins "run as arbitrary, unsandboxed code"), and
     there's no plugin-signing mechanism in the ecosystem to lean on.
-  Check the issue for new comments/labels before assuming this status is
-  current.
+  The issue is now closed out (published, `approved-and-verified`), but
+  check it for any new comment before assuming that's still current -
+  a published listing can still get a follow-up report.
   - One loose end found live-testing this on the real V3: right after the
     DKMS rebuild, `ryzenadj -i`'s compatibility check sometimes doesn't
     report success for several seconds (fixed with a ~12s retry loop in

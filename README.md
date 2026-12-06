@@ -4,6 +4,8 @@ An Omarchy bar-widget plugin: a Minisforum Space-style power-mode switcher
 and hardware dashboard, written for and tested live on a Minisforum V3
 tablet (AMD Ryzen 7 8840U "Hawk Point") on Linux instead of Windows.
 
+Published on the [Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=heartlandtechforge.minispace).
+
 **Most of it isn't actually V3-specific.** The dashboard, TDP profiles
 (AMD via `ryzenadj`, Intel via RAPL), and refresh-rate switching are all
 generic enough to work on other mini PCs - AMD or Intel, Minisforum or not.
