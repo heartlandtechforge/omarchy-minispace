@@ -69,18 +69,18 @@ Check: run the Intel path here; read through the AMD path diff; re-run on V3.
   |---------|------|-----------------|
   | Quiet | 50% of rated | about 63W |
   | Balanced | 75% of rated | about 94W |
-  | Performance | 100% of rated | 125W |
-  | Stock | restore boot values | 181W |
+  | Stock | rated power, firmware burst | 125W, bursts 181W |
+  | Performance | firmware boot values | 181W |
 
 - Before the first write after each boot, save the firmware's PL1, PL2 and
-  energy preference, keyed by boot ID. Stock restores them.
+  energy preference, keyed by boot ID. Performance restores them.
 - Read limits back and report failure if they did not apply. (6)
 - Show notes as notes and errors as errors. (7)
 - Check how the energy preference interacts with `power-profiles-daemon`,
   which also writes it.
 
 Check: switch each profile, read the limits back, run a short all-core load,
-compare package power and temperature, then confirm Stock and a reboot both
+compare package power and temperature, then confirm Performance and a reboot both
 return 181W.
 
 ### 4. Docs and release

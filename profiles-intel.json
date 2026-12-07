@@ -1,0 +1,6 @@
+[
+  { "key": "quiet", "label": "Quiet", "percent": 50 },
+  { "key": "balanced", "label": "Balanced", "percent": 75 },
+  { "key": "stock", "label": "Stock", "stock": true },
+  { "key": "performance", "label": "Performance", "firmware": true }
+]

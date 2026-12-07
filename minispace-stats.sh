@@ -145,8 +145,7 @@ emit product_name "$(cat /sys/class/dmi/id/product_name 2>/dev/null || echo "")"
 emit bios_version "$(cat /sys/class/dmi/id/bios_version 2>/dev/null || echo "")"
 
 # --- Current power mode, set by minispace-mode.sh ---
-state_file="$HOME/.local/state/minispace/mode"
-emit mode "$( [ -f "$state_file" ] && cat "$state_file" 2>/dev/null || echo balanced )"
+emit mode "$("$(dirname "${BASH_SOURCE[0]}")/minispace-mode.sh" get 2>/dev/null)"
 
 # --- Display refresh rate (focused monitor) and the rates the switcher can
 # set on it, e.g. "60,90,120,165" on the V3 panel (see displays.json) ---

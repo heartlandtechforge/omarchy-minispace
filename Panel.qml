@@ -68,6 +68,7 @@ Panel {
 
   // One-line confirmation of what the last profile switch applied.
   property string statusText: ""
+  property string noteText: ""
   property string pendingProfileKey: ""
 
   function fanModeLabel(mode) {
@@ -144,6 +145,7 @@ Panel {
     busy = true
     lastError = ""
     statusText = ""
+    noteText = ""
     pendingProfileKey = key
     modeProc.command = [root.modeScript, "set", key, String(root.tctlTemp), root.switchRefreshRate ? "1" : "0"]
     modeProc.running = true
@@ -241,9 +243,18 @@ Panel {
         root.refresh()
       }
     }
+    // "note:" lines are information; anything else on stderr is an error.
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: { if (text && text.length > 0) root.lastError = text }
+      onStreamFinished: {
+        var notes = [], errors = []
+        String(text || "").split("\n").forEach(function(line) {
+          if (line.indexOf("note:") === 0) notes.push(line)
+          else if (line !== "") errors.push(line)
+        })
+        root.noteText = notes.join("\n")
+        if (errors.length > 0) root.lastError = errors.join("\n")
+      }
     }
   }
 
@@ -427,8 +438,9 @@ Panel {
               height: profileGrid.cellHeight
               iconText: Model.profileIcon(modelData.watts)
               iconSize: Style.font.title
-              // Show the refresh rate each profile switches the screen to.
-              text: modelData.label + (modelData.maxHz > 0 ? " · " + root.hzLabel(modelData.maxHz) : "")
+              // Show the refresh rate each profile switches the screen to, or
+              // its power limit when it leaves the screen alone.
+              text: modelData.label + " · " + (modelData.maxHz > 0 ? root.hzLabel(modelData.maxHz) : modelData.wattsLabel)
               tooltipText: "Switches to " + root.profileSummary(modelData)
               fontSize: Style.font.bodySmall
               foreground: root.foreground
@@ -462,6 +474,18 @@ Panel {
           text: root.statusText
           color: root.foreground
           opacity: 0.75
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        Text {
+          visible: root.noteText !== "" && root.lastError === ""
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: root.noteText
+          color: root.foreground
+          opacity: 0.6
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }

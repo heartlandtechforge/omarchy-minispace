@@ -19,9 +19,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USER_PROFILES="$HOME/.config/minispace/profiles.json"
 DEFAULT_PROFILES="$SCRIPT_DIR/profiles.json"
 
+INTEL_PROFILES="$SCRIPT_DIR/profiles-intel.json"
+BASELINE_FILE="$STATE_DIR/intel-baseline"
+MODE_BOOT_FILE="$STATE_DIR/mode-boot"
+
 profiles_file() {
-  if [ -f "$USER_PROFILES" ]; then echo "$USER_PROFILES"; else echo "$DEFAULT_PROFILES"; fi
+  if [ -f "$USER_PROFILES" ]; then echo "$USER_PROFILES"
+  elif [ "$(cpu_vendor)" = "intel" ]; then echo "$INTEL_PROFILES"
+  else echo "$DEFAULT_PROFILES"
+  fi
 }
+
+boot_id() { cat /proc/sys/kernel/random/boot_id; }
 
 usage() {
   echo "usage: $0 get" >&2
@@ -59,10 +68,63 @@ intel_rapl_zones() {
   done
 }
 
+# The firmware's own limits, saved before this script's first write of each
+# boot (a reboot restores them). They are the ceiling for every profile and
+# what a "firmware" profile puts back.
+baseline_is_current() {
+  [ -f "$BASELINE_FILE" ] && [ "$(head -n1 "$BASELINE_FILE")" = "$(boot_id)" ]
+}
+
+save_baseline() {  # save_baseline <zone>...
+  baseline_is_current && return 0
+  {
+    boot_id
+    for z in "$@"; do
+      echo "$z $(cat "${z}constraint_0_power_limit_uw") $(cat "${z}constraint_1_power_limit_uw")"
+    done
+    echo "epp $(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
+  } > "$BASELINE_FILE"
+}
+
+baseline_limits() {  # baseline_limits <zone> -> "pl1_uw pl2_uw"
+  if baseline_is_current; then
+    awk -v z="$1" '$1 == z { print $2, $3; exit }' "$BASELINE_FILE"
+  else
+    echo "$(cat "$1constraint_0_power_limit_uw") $(cat "$1constraint_1_power_limit_uw")"
+  fi
+}
+
+# What a profile means on one RAPL zone. "percent" is of the CPU's rated
+# power; "stock" holds the rated power with the firmware's burst limit;
+# "firmware" is exactly what the motherboard set; and plain watt profiles (a
+# user's own profiles.json) still work. None can exceed the firmware's values.
+intel_limits() {  # intel_limits <zone> <profile-json> -> "pl1_uw pl2_uw"
+  local base1 base2 rated
+  read -r base1 base2 <<< "$(baseline_limits "$1")"
+  [[ "$base1" =~ ^[0-9]+$ && "$base2" =~ ^[0-9]+$ ]] || return 1
+  rated=$(cat "$1constraint_0_max_power_uw" 2>/dev/null)
+  [[ "$rated" =~ ^[1-9][0-9]*$ ]] || rated=$base1
+  jq -r --argjson b1 "$base1" --argjson b2 "$base2" --argjson rated "$rated" '
+    (if .firmware == true then [$b1, $b2]
+     elif .stock == true then [$rated, $b2]
+     elif .percent then ($rated * ([.percent, 100] | min) / 100) as $t | [$t, $t]
+     else ((.wattsStapm // .watts) * 1000000) as $w
+       | [$w, (if .wattsFast then .wattsFast * 1000000 else $w * 1.2 end)]
+     end)
+    | "\([.[0], $b1] | min | floor) \([.[1], $b2] | min | floor)"
+  ' <<< "$2"
+}
+
 cmd="${1:-}"
 case "$cmd" in
   get)
-    if [ -f "$STATE_FILE" ]; then cat "$STATE_FILE"; else echo "balanced"; fi
+    # On Intel a reboot puts the firmware limits back, so a mode saved in an
+    # earlier boot is no longer in effect.
+    if [ "$(cpu_vendor)" = "intel" ] \
+        && [ "$(cat "$MODE_BOOT_FILE" 2>/dev/null)" != "$(boot_id)" ] \
+        && fw_key="$(jq -er 'first(.[] | select(.firmware == true) | .key)' "$(profiles_file)" 2>/dev/null)"; then
+      echo "$fw_key"
+    elif [ -f "$STATE_FILE" ]; then cat "$STATE_FILE"; else echo "balanced"; fi
     ;;
 
   # Emits "key<TAB>label<TAB>wattsLabel<TAB>maxHz<TAB>wattsNum<TAB>ecMode" per profile,
@@ -80,6 +142,22 @@ case "$cmd" in
       resolved_max=$("$SCRIPT_DIR/minispace-refresh.sh" list 2>/dev/null | tr ',' '\n' | sort -n | tail -1)
       [[ "$resolved_max" =~ ^[0-9]+$ ]] || resolved_max=0
     fi
+    source_json="$(cat "$pf")"
+    if [ "$(cpu_vendor)" = "intel" ]; then
+      zone="$(intel_rapl_zones | head -n1)"
+      if [ -n "$zone" ]; then
+        source_json="$(jq -c '.[]' "$pf" | while IFS= read -r p; do
+          if jq -e '.percent or .stock == true or .firmware == true' <<< "$p" >/dev/null; then
+            read -r pl1 pl2 <<< "$(intel_limits "$zone" "$p")"
+            jq -c --argjson a "${pl1:-0}" --argjson b "${pl2:-0}" '
+              (.watts = ($a / 1000000 | round))
+              | .wattsSlow = .watts | .wattsFast = ($b / 1000000 | round)' <<< "$p"
+          else
+            printf '%s\n' "$p"
+          fi
+        done | jq -s '.')"
+      fi
+    fi
     jq -r --arg resolvedMax "$resolved_max" '.[] | [
       .key,
       .label,
@@ -90,7 +168,7 @@ case "$cmd" in
       (if .maxHz == "max" then $resolvedMax else (.maxHz // 0 | tostring) end),
       ((.wattsStapm // .watts) | tostring),
       (.ecMode // 0 | tostring)
-    ] | @tsv' "$pf"
+    ] | @tsv' <<< "$source_json"
     ;;
 
   set)
@@ -107,14 +185,33 @@ case "$cmd" in
       exit 1
     fi
 
-    stapm=$(echo "$profile" | jq -r '((.wattsStapm // .watts) * 1000) | floor')
-    slow=$(echo "$profile" | jq -r 'if .wattsSlow then ((.wattsSlow * 1000) | floor) else ((((.wattsStapm // .watts)) * 1000) | floor) end')
-    fast=$(echo "$profile" | jq -r 'if .wattsFast then ((.wattsFast * 1000) | floor) else ((((.wattsStapm // .watts)) * 1000 * 1.2) | floor) end')
-    watts_for_epp=$(echo "$profile" | jq -r '(.wattsStapm // .watts) | floor')
+    vendor="$(cpu_vendor)"
+    relative=0
+    if jq -e '.percent or .stock == true or .firmware == true' <<< "$profile" >/dev/null; then
+      if [ "$vendor" != "intel" ]; then
+        echo "error: profile '$key' uses percent/stock/firmware, which is Intel-only" >&2
+        exit 1
+      fi
+      relative=1
+      stapm=0 slow=0 fast=0 watts_for_epp=0
+    else
+      stapm=$(echo "$profile" | jq -r '((.wattsStapm // .watts) * 1000) | floor')
+      slow=$(echo "$profile" | jq -r 'if .wattsSlow then ((.wattsSlow * 1000) | floor) else ((((.wattsStapm // .watts)) * 1000) | floor) end')
+      fast=$(echo "$profile" | jq -r 'if .wattsFast then ((.wattsFast * 1000) | floor) else ((((.wattsStapm // .watts)) * 1000 * 1.2) | floor) end')
+      watts_for_epp=$(echo "$profile" | jq -r '(.wattsStapm // .watts) | floor')
+    fi
     maxHz=$(echo "$profile" | jq -r '.maxHz // 0')
     epp=$(echo "$profile" | jq -r '.epp // empty')
 
-    if [ -z "$epp" ]; then
+    if [ -z "$epp" ] && [ "$relative" = "1" ]; then
+      if jq -e '.firmware == true' <<< "$profile" >/dev/null; then
+        baseline_is_current && epp="$(awk '$1 == "epp" { print $2 }' "$BASELINE_FILE")"
+        [ -n "$epp" ] || epp="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
+        [ -n "$epp" ] || epp="default"
+      else
+        epp="$(jq -r 'if .stock == true then "balance_performance" elif .percent <= 50 then "balance_power" elif .percent < 100 then "balance_performance" else "performance" end' <<< "$profile")"
+      fi
+    elif [ -z "$epp" ]; then
       if   [ "$watts_for_epp" -le 15 ]; then epp="power"
       elif [ "$watts_for_epp" -le 28 ]; then epp="balance_power"
       else epp="performance"
@@ -163,7 +260,6 @@ case "$cmd" in
         }' >&2
     }
 
-    vendor="$(cpu_vendor)"
     case "$vendor" in
       amd)
         ryzenadj_bin="$(command -v ryzenadj || true)"
@@ -225,45 +321,51 @@ case "$cmd" in
         # tctl-temp (no generic writable thermal-floor equivalent found)
         # are unused here - see README Portability.
         #
-        # UNVERIFIED: written and reasoned from the standard kernel
-        # interface, never run on real Intel hardware. If you're reading
-        # this because it just ran on yours, please open an issue with
-        # whether it actually worked - see README Known gaps.
-        echo "note: Intel RAPL power-limit path is unverified on real hardware - please report results, see README" >&2
-
         mapfile -t zones < <(intel_rapl_zones)
         if [ "${#zones[@]}" -eq 0 ]; then
           echo "error: no RAPL package zone found under /sys/class/powercap/intel-rapl - this platform may not expose it, or the intel_rapl_common module isn't loaded (modprobe intel_rapl_common)" >&2
           exit 1
         fi
 
-        pl1_uw=$((stapm * 1000))
-        pl2_uw=$((fast * 1000))
+        save_baseline "${zones[@]}"
+
         priv_cmd=""
+        wanted=()
         for z in "${zones[@]}"; do
-          priv_cmd="$priv_cmd echo $pl1_uw > '${z}constraint_0_power_limit_uw' 2>/dev/null || true;"
-          priv_cmd="$priv_cmd echo $pl2_uw > '${z}constraint_1_power_limit_uw' 2>/dev/null || true;"
+          read -r pl1_uw pl2_uw <<< "$(intel_limits "$z" "$profile")"
+          [[ "$pl1_uw" =~ ^[1-9][0-9]*$ && "$pl2_uw" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "error: could not work out power limits for profile '$key'" >&2; exit 1; }
+          wanted+=("$pl1_uw $pl2_uw")
+          priv_cmd="$priv_cmd echo $pl1_uw > '${z}constraint_0_power_limit_uw';"
+          priv_cmd="$priv_cmd echo $pl2_uw > '${z}constraint_1_power_limit_uw';"
         done
         priv_cmd="$priv_cmd for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do echo $epp > \"\$f\" 2>/dev/null || true; done"
 
         if ! pkexec bash -c "$priv_cmd" >"$out_file" 2>"$err_file"; then
           echo "error: profile switch failed:" >&2
           cat "$err_file" >&2
-          echo "  common causes: no polkit agent running, RAPL limits locked by firmware," >&2
-          echo "  or this platform doesn't expose /sys/class/powercap/intel-rapl." >&2
+          echo "  common causes: password prompt cancelled, no polkit agent running," >&2
+          echo "  or RAPL limits locked by firmware." >&2
           exit 1
         fi
 
-        # The constraint_*_power_limit_uw files are world-readable (only
-        # the write needs root), so this reads them back as the normal
-        # user - no second privileged call needed.
-        for z in "${zones[@]}"; do
-          got_pl1_uw=$(cat "${z}constraint_0_power_limit_uw" 2>/dev/null || echo "")
-          got_pl2_uw=$(cat "${z}constraint_1_power_limit_uw" 2>/dev/null || echo "")
-          zname=$(cat "${z}name" 2>/dev/null || echo "$z")
-          check_limit "$zname PL1" "$(awk -v v="$got_pl1_uw" 'BEGIN{ if (v!="") print v/1e6 }')" "$(awk -v p="$pl1_uw" 'BEGIN{print p/1e6}')" 0.5
-          check_limit "$zname PL2" "$(awk -v v="$got_pl2_uw" 'BEGIN{ if (v!="") print v/1e6 }')" "$(awk -v p="$pl2_uw" 'BEGIN{print p/1e6}')" 0.5
+        # Read back: a locked or clamped limit must not report success. The
+        # files are world-readable, so this needs no second privileged call.
+        failed=0
+        for i in "${!zones[@]}"; do
+          z="${zones[$i]}"
+          read -r pl1_uw pl2_uw <<< "${wanted[$i]}"
+          for pair in "0 $pl1_uw" "1 $pl2_uw"; do
+            read -r c want <<< "$pair"
+            got=$(cat "${z}constraint_${c}_power_limit_uw" 2>/dev/null || echo 0)
+            diff=$((want - got))
+            if [ "${diff#-}" -gt 500000 ]; then
+              echo "error: PL$((c + 1)) did not apply: asked for $((want / 1000000))W, firmware kept $((got / 1000000))W" >&2
+              failed=1
+            fi
+          done
         done
+        [ "$failed" = "0" ] || exit 1
         ;;
 
       *)
@@ -273,6 +375,7 @@ case "$cmd" in
     esac
 
     echo "$key" > "$STATE_FILE"
+    boot_id > "$MODE_BOOT_FILE"
 
     if [ "$applyRefresh" != "0" ] && [ -n "$maxHz" ] && [ "$maxHz" != "0" ] && [ "$maxHz" != "null" ]; then
       "$SCRIPT_DIR/minispace-refresh.sh" set "$maxHz" >/dev/null 2>&1 || true
