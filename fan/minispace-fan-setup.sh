@@ -42,6 +42,14 @@ verify_sha256() {  # verify_sha256 <file> <expected-hash>
 
 case "${1:-}" in
   install)
+    # Same exact match as SUPPORTED in minispace-fand.py. The daemon refuses
+    # other boards too, but by then the service and ec_sys would already be
+    # installed on them.
+    if [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" != "Micro Computer (HK) Tech Limited" ] \
+        || [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" != "V3" ]; then
+      echo "error: fan control supports only the Minisforum V3 - nothing was installed" >&2
+      exit 1
+    fi
     owner="${SUDO_USER:-}"
     [ -n "$owner" ] && [ "$owner" != "root" ] || { echo "run via sudo from your own account" >&2; exit 1; }
     # Stage both files into a root-owned temp directory ONCE, verify those

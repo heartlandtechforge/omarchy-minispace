@@ -11,7 +11,8 @@
 # https://github.com/heartlandtechforge/omarchy-minispace/tags
 #
 # Installs every dependency (official repo + AUR), loads the kernel modules
-# ryzenadj needs, registers them to load at boot, then adds the plugin via
+# ryzenadj needs, registers them to load at boot (those two steps on AMD
+# only), then adds the plugin via
 # `omarchy plugin add`. Safe to re-run - every step is idempotent.
 set -euo pipefail
 
@@ -25,6 +26,21 @@ command -v pacman >/dev/null 2>&1 || die "pacman not found - this installer is A
 
 say "Installing official-repo dependencies (jq, brightnessctl)"
 sudo pacman -S --needed --noconfirm jq brightnessctl
+
+# Everything between here and "Adding the plugin" is AMD-only (ryzenadj and
+# the ryzen_smu kernel module). Intel uses the kernel's own RAPL interface,
+# so it needs nothing built or loaded.
+cpu_vendor="$(awk -F': ' '/^vendor_id/ { print $2; exit }' /proc/cpuinfo)"
+case "$cpu_vendor" in
+  AuthenticAMD) ;;
+  GenuineIntel)
+    say "Intel CPU detected - skipping the AMD tools. Adding the plugin"
+    omarchy plugin add "$REPO_URL" --enable --yes
+    printf '\nDone. Switching power profiles asks for your password.\n'
+    exit 0
+    ;;
+  *) die "unrecognized CPU vendor '$cpu_vendor' - this plugin supports AMD and Intel only." ;;
+esac
 
 AUR_HELPER=""
 for h in yay paru; do
