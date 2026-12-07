@@ -111,7 +111,13 @@ Panel {
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  readonly property var actions: [
+  readonly property bool hasBrightness: isFinite(brightness)
+  readonly property bool fanSupported: loaded && snapshot.fan_supported === "1"
+  readonly property bool showFanSection: fanSupported || hasFanControl
+
+  // Empty without a backlight, which also leaves nothing for the keyboard
+  // cursor to move between.
+  readonly property var actions: !hasBrightness ? [] : [
     { label: "Dimmer", icon: "󰛩", tooltip: "Brightness -10%", run: function() { root.nudgeBrightness(-10) } },
     { label: "Brighter", icon: "󰛨", tooltip: "Brightness +10%", run: function() { root.nudgeBrightness(10) } }
   ]
@@ -168,6 +174,7 @@ Panel {
   }
 
   function moveCursor(delta) {
+    if (actions.length === 0) return
     if (!cursorActive) { cursorActive = true; return }
     var n = actions.length
     cursorIndex = ((cursorIndex + delta) % n + n) % n
@@ -511,13 +518,13 @@ Panel {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
             InfoPair { label: "CPU temp"; value: Model.formatTemp(root.cpuTemp) }
-            InfoPair { label: "Fan"; value: root.hasFan ? Model.formatRpm(root.fanRpm) : "needs fan service" }
+            InfoPair { visible: root.hasFan || root.fanSupported; label: "Fan"; value: root.hasFan ? Model.formatRpm(root.fanRpm) : "needs fan service" }
           }
 
           Column {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
-            InfoPair { label: "Brightness"; value: isFinite(root.brightness) ? Math.round(root.brightness) + "%" : "—" }
+            InfoPair { visible: root.hasBrightness; label: "Brightness"; value: root.hasBrightness ? Math.round(root.brightness) + "%" : "—" }
             InfoPair { label: "Refresh"; value: root.refreshHz > 0 ? root.hzLabel(root.refreshHz) : "—" }
           }
         }
@@ -559,12 +566,12 @@ Panel {
         // ---------- Display refresh rate ----------
         // Manual override; the next profile switch applies that profile's
         // own rate again.
-        PanelSeparator { foreground: root.foreground }
+        PanelSeparator { visible: root.refreshModes.length > 1; foreground: root.foreground }
 
         Column {
           width: parent.width
           spacing: Style.space(6)
-          visible: root.refreshModes.length > 0
+          visible: root.refreshModes.length > 1
 
           PanelSectionHeader {
             text: "DISPLAY"
@@ -607,11 +614,12 @@ Panel {
         }
 
         // ---------- Fan mode (EC thermal mode) ----------
-        PanelSeparator { foreground: root.foreground }
+        PanelSeparator { visible: root.showFanSection; foreground: root.foreground }
 
         Column {
           width: parent.width
           spacing: Style.space(6)
+          visible: root.showFanSection
 
           PanelSectionHeader {
             text: "FAN"
@@ -683,10 +691,11 @@ Panel {
         }
 
         // ---------- Actions ----------
-        PanelSeparator { foreground: root.foreground }
+        PanelSeparator { visible: root.hasBrightness; foreground: root.foreground }
 
         Row {
           id: actionRow
+          visible: root.hasBrightness
           width: parent.width
           spacing: Style.space(6)
 

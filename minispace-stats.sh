@@ -25,27 +25,33 @@ df_line=$(df -k --output=size,used / 2>/dev/null | tail -n1)
 emit disk_total_kb "$(echo "$df_line" | awk '{print $1}')"
 emit disk_used_kb "$(echo "$df_line" | awk '{print $2}')"
 
-# --- CPU temperature: prefer k10temp/zenpower (AMD), else first hwmon temp ---
-temp=""
-for hw in /sys/class/hwmon/hwmon*; do
-  [ -r "$hw/name" ] || continue
-  name=$(cat "$hw/name" 2>/dev/null)
-  if [ "$name" = "k10temp" ] || [ "$name" = "zenpower" ]; then
-    t=$(cat "$hw/temp1_input" 2>/dev/null || echo "")
-    if [ -n "$t" ]; then temp=$((t / 1000)); break; fi
-  fi
-done
-if [ -z "$temp" ]; then
-  for f in /sys/class/hwmon/hwmon*/temp1_input; do
-    [ -r "$f" ] || continue
-    t=$(cat "$f" 2>/dev/null || echo "")
-    if [ -n "$t" ]; then temp=$((t / 1000)); break; fi
+# --- CPU temperature: k10temp/zenpower (AMD), else coretemp's package sensor
+# (Intel), else the ACPI thermal zone. Never "whichever sensor comes first":
+# on a desktop that is often an SSD. ---
+hwmon_temp() {  # hwmon_temp <chip-name-regex> [label-regex]
+  local hw input t
+  for hw in /sys/class/hwmon/hwmon*; do
+    [[ "$(cat "$hw/name" 2>/dev/null)" =~ ^($1)$ ]] || continue
+    for input in "$hw"/temp*_input; do
+      if [ -n "${2:-}" ]; then
+        [[ "$(cat "${input%_input}_label" 2>/dev/null)" =~ $2 ]] || continue
+      fi
+      t=$(cat "$input" 2>/dev/null) || continue
+      [[ "$t" =~ ^[0-9]+$ ]] && { echo $((t / 1000)); return 0; }
+    done
   done
-fi
+  return 1
+}
+temp=$(hwmon_temp 'k10temp|zenpower') \
+  || temp=$(hwmon_temp coretemp '^Package id ') \
+  || temp=$(hwmon_temp acpitz) \
+  || temp=""
 emit cpu_temp_c "${temp:-}"
 
 # --- Every hwmon temperature, as "Label:celsius" pairs joined by commas,
-# in a stable order (CPU, GPU, SSD, Wi-Fi, System, then anything else).
+# in a stable order (CPU, GPU, SSD, Wi-Fi, System, Memory, Network, then
+# anything else). Intel per-core sensors are left out: the package one covers
+# them, and they would push other sensors past the panel's cap.
 # Known chips get friendly names; others show their hwmon name/label, so
 # other machines list whatever sensors they have. ---
 temps=""
@@ -63,11 +69,17 @@ for hw in /sys/class/hwmon/hwmon*; do
     sensor=$(cat "${input%_input}_label" 2>/dev/null || echo "")
     case "$chip" in
       k10temp|zenpower) add_temp 1 "CPU${sensor:+ $sensor}" "$milli" ;;
+      coretemp)         [[ "$sensor" =~ ^Package\ id\ ([0-9]+)$ ]] || continue
+                        socket="${BASH_REMATCH[1]}"
+                        [ "$socket" = "0" ] && socket=""
+                        add_temp 1 "CPU${socket:+ $socket}" "$milli" ;;
       amdgpu)           add_temp 2 "GPU${sensor:+ $sensor}" "$milli" ;;
       nvme)             [ "$sensor" = "Composite" ] && sensor=""
                         add_temp 3 "SSD${sensor:+ $sensor}" "$milli" ;;
       iwlwifi*)         add_temp 4 "Wi-Fi" "$milli" ;;
       acpitz)           add_temp 5 "System" "$milli" ;;
+      spd5118)          add_temp 7 "Memory" "$milli" ;;
+      r8169*)           add_temp 8 "Network" "$milli" ;;
       *)                add_temp 9 "${chip}${sensor:+ $sensor}" "$milli" ;;
     esac
   done
@@ -82,6 +94,13 @@ if [ -r "$bt_file" ] && [ $(( $(date +%s) - $(stat -c %Y "$bt_file" 2>/dev/null 
   fi
 fi
 emit temps "$(printf '%s' "$temps" | sort -s -t$'\t' -k1,1n | cut -f2 | paste -sd, -)"
+
+# --- Whether this board can use the fan service at all (same exact match as
+# SUPPORTED in fan/minispace-fand.py), so the panel only offers it there ---
+if [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = "Micro Computer (HK) Tech Limited" ] \
+    && [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "V3" ]; then
+  emit fan_supported 1
+fi
 
 # --- Fan RPM ---
 # Minisforum boards don't expose the fan through hwmon. On the V3 the
@@ -114,9 +133,10 @@ if [ -n "$bat_dir" ]; then
   emit battery_status "$(cat "$bat_dir/status" 2>/dev/null || echo "")"
 fi
 
-# --- Brightness ---
+# --- Brightness (backlights only: without "-c backlight", brightnessctl falls
+# back to a keyboard LED on machines that have no backlight) ---
 if command -v brightnessctl >/dev/null 2>&1; then
-  pct=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub("%","",$4); print $4}')
+  pct=$(brightnessctl -c backlight -m 2>/dev/null | head -n1 | awk -F, '{gsub("%","",$4); print $4}')
   emit brightness_percent "${pct:-}"
 fi
 

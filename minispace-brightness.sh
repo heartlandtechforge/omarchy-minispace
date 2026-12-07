@@ -11,7 +11,7 @@ cmd="${1:-}"
 case "$cmd" in
   get)
     if command -v brightnessctl >/dev/null 2>&1; then
-      brightnessctl -m 2>/dev/null | awk -F, '{gsub("%","",$4); print $4}'
+      brightnessctl -c backlight -m 2>/dev/null | head -n1 | awk -F, '{gsub("%","",$4); print $4}'
     else
       echo "error: brightnessctl not installed" >&2
       exit 1
@@ -28,8 +28,8 @@ case "$cmd" in
       echo "error: brightnessctl not installed" >&2
       exit 1
     fi
-    brightnessctl set "${pct}%" >/dev/null
-    brightnessctl -m 2>/dev/null | awk -F, '{gsub("%","",$4); print $4}'
+    brightnessctl -c backlight set "${pct}%" >/dev/null
+    brightnessctl -c backlight -m 2>/dev/null | head -n1 | awk -F, '{gsub("%","",$4); print $4}'
     ;;
   *) usage ;;
 esac
