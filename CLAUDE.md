@@ -351,19 +351,16 @@ this file is context, not a substitute for checking current state.
     but it wasn't nailed down with full certainty, so if a `ryzen_smu`
     "not compatible" report ever comes in from a real install, look here
     first rather than assume it's new.
-- **Two features are implemented but never run on real hardware**, and both
-  say so loudly at runtime and in the README (Known gaps):
-  - Intel/RAPL TDP backend (`minispace-mode.sh`, `cpu_vendor`/`intel` branch) -
-    reasoned from the standard `intel-rapl` powercap interface, dry-run
-    tested against a faked sysfs tree, never on a real Intel chip.
+- **Intel/RAPL profiles** were verified 2026-12-07 on an i5-14600K desktop
+  (Quiet and Performance measured under load; Balanced and Stock not).
+- **V3SE fan support is not verified** and the README says so:
   - V3SE fan support - deliberately *excluded*, not just untested:
     `fan/minispace-fand.py`'s `SUPPORTED` allowlist is exact-DMI-match only,
     because the V3SE is a different CPU generation and display panel from
     the V3, both signs its EC differs too. Don't add it to `SUPPORTED`
     without someone who actually owns a V3SE confirming the EC command set
     - sending unverified EC commands is how you brick a fan controller.
-  Don't claim either works without a real report; both README sections ask
-  anyone with the hardware to open an issue with results either way.
+  Don't claim it works without a real report.
 
 ## Established patterns - follow these, don't re-derive them
 
@@ -437,7 +434,7 @@ this file is context, not a substitute for checking current state.
   SHA256. Re-compute and update the pinned hash whenever those files change.
 - **Document the one-liner install URL against a release tag, not `main`.**
   Both `install.sh`'s header comment and README's install command point at
-  a tagged release path (currently `.../v0.9.10/install.sh`) so what a user
+  a tagged release path (currently `.../v0.10.0/install.sh`) so what a user
   reads in `less` before running is guaranteed to be what actually runs -
   `main` can move between the read and the run. Bump the tag in both places
   whenever a new release is cut.

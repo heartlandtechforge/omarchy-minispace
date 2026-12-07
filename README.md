@@ -2,7 +2,8 @@
 
 An Omarchy bar-widget plugin: a Minisforum Space-style power-mode switcher
 and hardware dashboard, written for and tested live on a Minisforum V3
-tablet (AMD Ryzen 7 8840U "Hawk Point") on Linux instead of Windows.
+tablet (AMD Ryzen 7 8840U "Hawk Point") on Linux instead of Windows. It also runs
+on Intel desktops (see Desktops and Intel).
 
 Published on the [Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=heartlandtechforge.minispace).
 
@@ -15,40 +16,35 @@ EC fan control is the one genuinely hardware-locked piece, limited by an
 explicit allowlist to the exact V3 board it was reverse-engineered on. See
 Portability below for the real breakdown of what generalizes and what
 doesn't, and Known gaps for what's asked for but not yet verified on other
-hardware (a V3SE, an Intel chip).
+hardware (a V3SE, other Intel chips).
 
 ## Install
 
-`install.sh` installs every dependency and adds the plugin in one pass - official-repo
-packages, `ryzenadj` from a stable checksummed AUR release, `ryzen_smu` built from one
-pinned upstream commit (see below - not an AUR package at all, and not the mutable
-`-git` forks older versions of this script used), kernel module load + persistence
-across reboots. Safe to re-run.
+`install.sh` installs every dependency and adds the plugin in one pass. Safe to re-run.
+What it does depends on your CPU:
 
-**Quick install**, if you're fine trusting this script sight-unseen (it needs `sudo`
-and builds a kernel module, so know what that means for your system):
+- **Intel**: installs `jq` and `brightnessctl`, then adds the plugin. Nothing is built
+  and no kernel module is loaded.
+- **AMD**: also installs `ryzenadj` from a stable checksummed AUR release, builds
+  `ryzen_smu` from one pinned upstream commit (see below - not an AUR package at all),
+  and loads the kernel modules, now and at boot.
 
-```
-bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh)
-```
-
-**Recommended: read it first.** Same script, but fetched to a file so you can look it
-over before anything runs - worth doing for anything that uses `sudo`, the same as you
-would for any other installer:
+Fetch the script to a file and look it over before running it - worth doing for
+anything that uses `sudo`:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.10/install.sh -o /tmp/minispace-install.sh
+curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.10.0/install.sh -o /tmp/minispace-install.sh
 less /tmp/minispace-install.sh   # read it
 bash /tmp/minispace-install.sh
 ```
 
-Both fetch the script from a tagged release rather than the `main` branch, so what you
-run (or read in `less`) is guaranteed to be what actually runs, even if `main` has
+This fetches the script from a tagged release rather than the `main` branch, so what you
+read in `less` is what actually runs, even if `main` has
 moved on by the time you run it. Use the latest release tag, not necessarily
-`v0.9.10` - check
+`v0.10.0` - check
 [the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
 
-Or by hand:
+Or by hand. On Intel, install `jq` and `brightnessctl` and do step 3 only.
 
 1. Dependencies: `ryzenadj` (AUR, stable release package - not `ryzenadj-git`),
    `ryzen_smu` (built from a pinned upstream commit via DKMS - see below),
@@ -120,6 +116,37 @@ them isn't part of removing the plugin. Uninstall them yourself if you want them
 too: `yay -R ryzenadj`, `sudo dkms remove ryzen_smu/d298366 --all && sudo rm -rf
 /usr/src/ryzen_smu-d298366`, `sudo pacman -R jq brightnessctl`.
 
+## Desktops and Intel
+
+On Intel, profiles set the CPU's sustained (PL1) and burst (PL2) power limits through
+the kernel's `intel-rapl` interface. They come from `profiles-intel.json` and are
+relative to the CPU's rated power, so one file fits different chips:
+
+| Profile | Limits | On an i5-14600K (125W rated, board sets 181W) |
+|---|---|---|
+| Quiet | 50% of rated | 63W |
+| Balanced | 75% of rated | 94W |
+| Stock | rated, with the firmware's burst limit | 125W, bursts to 181W |
+| Performance | whatever the firmware set at boot | 181W |
+
+- No profile goes above the limits the firmware set at boot, including your own.
+- The boot values are saved before the first change, so Performance restores them. A
+  reboot does too.
+- Limits are read back after each switch; if they did not apply, the panel says so.
+- Each switch asks for your password.
+
+To change them, put your own list in `~/.config/minispace/profiles.json`. Each Intel
+profile takes one of `"percent": 60`, `"stock": true`, `"firmware": true` (those three
+are Intel only), or `watts` as described under Profiles.
+
+The panel only shows what the machine has: no brightness controls without a backlight,
+no fan buttons off the V3, and no refresh-rate row for a single-rate monitor.
+
+Tested on an i5-14600K with an ASRock Z790 Taichi, under an all-core load: Quiet held
+about 62W (52-61C); Performance drew about 142W (71-73C), below its 181W ceiling.
+Balanced and Stock have not been measured on real hardware. AMD desktop CPUs are
+untested.
+
 ## What Minisforum Space actually does (and how this maps)
 
 Inspecting `C:\Program Files\Minisforum Space\resources\assets\dll\minisforum.h`
@@ -140,14 +167,8 @@ relevant hardware functions, and this plugin's Linux equivalent:
 
 ## Portability (built for the V3, but most of it isn't V3-specific)
 
-Checked the actual code rather than assume, since this gets asked: most of MiniSpace
-works on any Omarchy machine with an AMD Ryzen chip `ryzenadj`/`ryzen_smu` supports,
-not just Minisforum hardware. **The real dividing line is AMD vs. Intel, not brand** -
-`ryzenadj`/`ryzen_smu` talk directly to AMD's SMU, with no equivalent code path for
-Intel's RAPL/MSR-based power limits, so TDP profiles simply don't apply to an Intel
-machine regardless of who made it. A Ryzen mini PC from any other vendor - a
-Minisforum UM-series box, a Beelink SER-series, a GMKtec, whatever - is the relevant
-comparison, not "is it a Minisforum."
+Which power-control path is used depends on the CPU, not the brand of the machine:
+AMD goes through `ryzenadj`/`ryzen_smu`, Intel through the kernel's `intel-rapl` limits.
 
 - **Stats dashboard** (CPU/GPU/SSD/Wi-Fi/battery temps, mem, disk, brightness): reads
   generic `/proc`/`/sys`/hwmon. Nothing V3-specific, nothing AMD-specific either -
@@ -155,20 +176,9 @@ comparison, not "is it a Minisforum."
 - **TDP profiles** (`minispace-mode.sh`): on AMD, standard SMU registers via
   `ryzenadj` (stapm/fast/slow-limit, tctl-temp), not Minisforum-specific at all - e.g.
   the Minisforum UM790 Pro's Ryzen 9 7940HS ("Phoenix") is one of `ryzenadj`'s
-  better-supported chips, arguably more so than the V3's own 8840U. The wattage
-  numbers in `profiles.json` are tuned to the 8840U's envelope - edit
-  `~/.config/minispace/profiles.json` (the existing user-override path) for a
-  different chip's TDP range; no code change needed. On Intel, the same profiles
-  instead drive RAPL's PL1/PL2 power budget through the standard `intel-rapl`
-  powercap sysfs interface (stapm &rarr; PL1, fast &rarr; PL2 - Intel's 2-tier model
-  has no third "slow" tier, and there's no generic writable thermal-floor equivalent
-  to `tctl-temp`, so neither is used there) - mainlined, no out-of-tree driver needed,
-  unlike `ryzen_smu`. **Unverified on real Intel hardware** - reasoned from the
-  standard kernel interface and dry-run tested against a faked powercap tree, never
-  run on an actual Intel machine. CPU vendor is auto-detected from `/proc/cpuinfo`; if
-  you try this on Intel, it prints a note on every switch as a reminder this path is
-  unverified, and would appreciate [a report](https://github.com/heartlandtechforge/omarchy-minispace/issues/new)
-  either way.
+  better-supported chips. The wattages in `profiles.json` are tuned to the 8840U; edit
+  `~/.config/minispace/profiles.json` for a different chip's range. Intel has its own
+  profiles and no thermal-limit setting (see Desktops and Intel).
 - **Refresh-rate switching**: `minispace-refresh.sh` only applies a custom modeline
   when the connected panel matches a `displays.json` entry (currently just the V3's
   exact panel, matched by its EDID string). Anywhere else, it already falls back to
@@ -527,15 +537,10 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
   `cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name`. That's the one
   thing blocking real V3SE support (fan control especially) - once there's real data
   instead of a guess, a fix gets made.
-- **Untested on an actual Intel machine, full stop.** The Intel/RAPL TDP-profile path
-  (see Portability) is built from the standard `intel-rapl` powercap interface and
-  dry-run tested by faking that sysfs tree, not from running it on a real chip - it
-  may well have a wrong assumption in it somewhere (a locked RAPL domain, a platform
-  that exposes it differently, PL2 behaving oddly on a given firmware). It prints an
-  "unverified" note on every switch on Intel as a reminder. If you try it, please
+- **Intel has been tested on one machine** (see Desktops and Intel). Other boards may
+  lock the power limits or expose them differently. If you try it, please
   [open an issue](https://github.com/heartlandtechforge/omarchy-minispace/issues/new)
-  with what happened either way - this is exactly the kind of thing that's cheap to
-  get wrong on hardware nobody's tested it on.
+  with what happened either way.
 - **TDP wattages**: Performance (28W) and Quiet (15W) match the stock V3 table; Balanced's
   18-22W spread brackets stock's 18W (battery) / 22W (plugged in). Tune them (or
   add/remove profiles) via `~/.config/minispace/profiles.json`.
@@ -544,8 +549,3 @@ sudo fan/minispace-fan-setup.sh install     # or: uninstall
   actually remove that prompt yet.
 - **Per-profile refresh rate** assumes a single/focused-monitor setup and picks it up via
   `hyprctl monitors -j`; verify the reported mode string matches what your panel supports.
-- QML here mirrors the real `qs.Commons`/`qs.Ui` component names seen in two shipped
-  plugins (`Panel`, `WidgetButton`, `KeyboardPanel`, `Button`, `PanelSeparator`,
-  `PanelSectionHeader`) but wasn't checked against a live Quickshell instance - if any of
-  those component names or property signatures have since changed, expect load errors
-  that are quick to fix by diffing against `joamag/omarchy-plugins`.
