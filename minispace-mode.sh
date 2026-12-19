@@ -147,18 +147,18 @@ case "$cmd" in
     err_file="$(mktemp)"
     trap 'rm -f "$out_file" "$err_file"' EXIT
 
-    check_limit() {  # check_limit <label> <actual> <requested-watts> <tolerance-watts>
-      local label="$1" actual="$2" requested="$3" tol="$4"
+    check_limit() {  # check_limit <label> <actual> <requested> <tolerance> [unit, default W]
+      local label="$1" actual="$2" requested="$3" tol="$4" unit="${5:-W}"
       if [ -z "$actual" ]; then
         echo "note: could not verify $label (no readback)" >&2
         return
       fi
-      awk -v a="$actual" -v r="$requested" -v t="$tol" -v l="$label" '
+      awk -v a="$actual" -v r="$requested" -v t="$tol" -v l="$label" -v u="$unit" '
         BEGIN {
           diff = r - a; if (diff < 0) diff = -diff
           if (diff > t) {
-            if (a < r) printf "note: %s requested %.1fW, platform applied %.1fW - likely a firmware/SMU ceiling below what was asked, not a failure (see README Benchmarks)\n", l, r, a
-            else printf "note: %s requested %.1fW, platform reports %.1fW (higher than requested - unexpected)\n", l, r, a
+            if (a < r) printf "note: %s requested %.1f%s, platform applied %.1f%s - likely a firmware/SMU ceiling below what was asked, not a failure (see README Benchmarks)\n", l, r, u, a, u
+            else printf "note: %s requested %.1f%s, platform reports %.1f%s (higher than requested - unexpected)\n", l, r, u, a, u
           }
         }' >&2
     }
@@ -213,7 +213,7 @@ case "$cmd" in
         }
         check_limit "fast-limit" "$(get_limit "PPT LIMIT FAST")" "$(awk -v f="$fast" 'BEGIN { print f / 1000 }')" 0.5
         check_limit "slow-limit" "$(get_limit "PPT LIMIT SLOW")" "$(awk -v s="$slow" 'BEGIN { print s / 1000 }')" 0.5
-        check_limit "tctl-temp"  "$(get_limit "THM LIMIT CORE")" "$tctl" 0.5
+        check_limit "tctl-temp"  "$(get_limit "THM LIMIT CORE")" "$tctl" 0.5 "°C"
         ;;
 
       intel)
