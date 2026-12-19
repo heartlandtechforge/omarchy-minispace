@@ -24,6 +24,14 @@ Panel {
   property real cpu: -1
   property bool busy: false
   property string lastError: ""
+  // Notes (and errors) from a profile/refresh/fan switch stick around in
+  // the popup until the next switch clears them - with the popup often
+  // left open on the dashboard, that reads as a persistent problem long
+  // after it's stale. Auto-dismiss after a minute instead.
+  onLastErrorChanged: {
+    if (lastError !== "") autoDismissErrorTimer.restart()
+    else autoDismissErrorTimer.stop()
+  }
   property bool cursorActive: false
   property int cursorIndex: 0
   property var profiles: []
@@ -268,6 +276,13 @@ Panel {
       waitForEnd: true
       onStreamFinished: { if (text && text.length > 0) root.lastError = text }
     }
+  }
+
+  Timer {
+    id: autoDismissErrorTimer
+    interval: 60000
+    repeat: false
+    onTriggered: root.lastError = ""
   }
 
   Process {

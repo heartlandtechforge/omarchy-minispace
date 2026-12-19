@@ -29,7 +29,7 @@ across reboots. Safe to re-run.
 and builds a kernel module, so know what that means for your system):
 
 ```
-bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.11/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.12/install.sh)
 ```
 
 **Recommended: read it first.** Same script, but fetched to a file so you can look it
@@ -37,7 +37,7 @@ over before anything runs - worth doing for anything that uses `sudo`, the same 
 would for any other installer:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.11/install.sh -o /tmp/minispace-install.sh
+curl -fsSL https://raw.githubusercontent.com/heartlandtechforge/omarchy-minispace/v0.9.12/install.sh -o /tmp/minispace-install.sh
 less /tmp/minispace-install.sh   # read it
 bash /tmp/minispace-install.sh
 ```
@@ -45,7 +45,7 @@ bash /tmp/minispace-install.sh
 Both fetch the script from a tagged release rather than the `main` branch, so what you
 run (or read in `less`) is guaranteed to be what actually runs, even if `main` has
 moved on by the time you run it. Use the latest release tag, not necessarily
-`v0.9.11` - check
+`v0.9.12` - check
 [the repo's tags](https://github.com/heartlandtechforge/omarchy-minispace/tags).
 
 Or by hand:
